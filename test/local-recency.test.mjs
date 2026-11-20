@@ -19,7 +19,7 @@ async function fixture(t, items) {
  return root;
 }
 const context=(root,opts={})=>getContext(root,'sustained slides',{now,...opts});
-const freshness=(view,id)=>view.selection.relevant[id].signals.find(s=>s.kind==='recency').score;
+const freshness=(view,id)=>(view.selection.relevant[id] ?? view.selection.omittedRelevant.find(r=>r.id===id)).signals.find(s=>s.kind==='recency').score;
 const pair = () => [
  memory('mem_older',{title:'Alpha handling',content:'Progressive drift supports controllable sustained slides.'}),
  memory('mem_newer',{title:'Zulu handling',content:'Spinout behavior causes sustained slides to lose speed and potentially stop.',updatedAt:recent}),
@@ -107,7 +107,7 @@ test('fresh timestamps cannot resurrect explicitly superseded history',async t=>
 
 test('deterministic title/ID ties and cache rebuilds retain identical daily ordering',async t=>{
  const root=await fixture(t,[memory('mem_z',{updatedAt:recent}),memory('mem_a',{updatedAt:recent}),memory('mem_b',{title:'Alpha',updatedAt:recent})]);
- const baseline=await context(root);assert.deepEqual(baseline.relevant.map(m=>m.id),['mem_b','mem_a','mem_z']);
+ const baseline=await context(root);assert.deepEqual(baseline.relevant.map(m=>m.id),['mem_b']);
  const canonical=await fs.readFile(path.join(root,'.prodero/local/memory/mem_a.md'),'utf8');
  for(const state of ['warm','missing','corrupt']) {
   if(state==='missing')await fs.rm(path.join(root,'.prodero/.cache'),{recursive:true,force:true});
@@ -118,7 +118,7 @@ test('deterministic title/ID ties and cache rebuilds retain identical daily orde
 });
 
 test('equally relevant updates within one UTC day prefer the later update before title/ID',async t=>{
- const [old,newer]=pair();old.updatedAt='2026-09-15T08:00:00Z';newer.updatedAt='2026-09-15T09:00:00Z';
+ const [old,newer]=pair();newer.content='Sustained slides change spinout velocity and cornering grip.';old.content='Sustained slides support progressive drift on uneven gravel.';old.updatedAt='2026-09-15T08:00:00Z';newer.updatedAt='2026-09-15T09:00:00Z';
  const root=await fixture(t,[old,newer]);const result=await context(root);
  assert.equal(freshness(result,'mem_older'),freshness(result,'mem_newer'));
  assert.deepEqual(result.relevant.map(m=>m.id),['mem_newer','mem_older']);

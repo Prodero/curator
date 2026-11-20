@@ -36,7 +36,7 @@ for(const layer of ['local','versioned'])for(const route of ['record','close'])t
  const raw=await readSession(root,start);assert.equal(raw.status,'closed');
  assert.deepEqual(sessionCandidates(raw)[0].supersedes,['mem_original']);
  const next=(await call(T.prepare,{task:'steering'})).structuredContent.result;
- assert.equal(next.automaticSync.consolidation,'deterministic-v1');assert.equal(next.automaticSync.intelligence.provider,null);
+ assert.equal(closed.structuredContent.result.synchronization.consolidation,'deterministic-v1');assert.equal(closed.structuredContent.result.synchronization.intelligence.provider,null);
  let all=await listKnowledge(root);const current=all.find(m=>m.id!=='mem_original');
  assert.deepEqual(current.supersedes,['mem_original']);assert.ok(current.sourceSessions.includes(start));
  assert.ok(current.derivedFrom.some(id=>id===sessionCandidates(raw)[0].derivedFrom));
@@ -51,7 +51,8 @@ for(const layer of ['local','versioned'])for(const route of ['record','close'])t
  await call(T.sessionClose,{sessionId:second,finalEntries:[entry({content:'Steering limits angular velocity.',supersedes:[current.id]})]});
  const latest=(await call(T.prepare,{task:'steering'})).structuredContent.result;
  const successor=latest.context.relevant[0];assert.notEqual(successor.id,current.id);
- assert.deepEqual(new Set(successor.supersedes),new Set([current.id,'mem_original']));
+ const canonical=(await listKnowledge(root)).find(m=>m.id===successor.id);
+ assert.deepEqual(new Set(canonical.supersedes),new Set([current.id,'mem_original']));
  await fs.rm(path.join(root,'.prodero/.cache'),{recursive:true,force:true});
  assert.deepEqual((await getContext(root,'steering')).relevant.map(m=>m.id),[successor.id]);
  assert.equal((await searchMemory(root,'steering',{includeHistorical:true})).length,3);

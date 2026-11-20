@@ -380,6 +380,7 @@ export interface SyncDiagnostics {
 }
 
 export interface ContextResult {
+  scopeNeeded?: string[];
   allocation?: import("./context-allocation.js").AllocationDiagnostics;
   taskContext?: import("./applicability.js").TaskContext;
   applicability?: {unknownRequired:number;decisions:Record<string,import("./applicability.js").ApplicabilityDecision>;truncated:number};

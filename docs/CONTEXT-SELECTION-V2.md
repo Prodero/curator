@@ -10,8 +10,8 @@ Order:
 
 1. Applicable Required, using existing criticality/relevance ordering.
 2. Strong matching active Skills (existing skill score at least 14).
-3. Relevant, using existing lexical/applicability/graph ranking and scope/category diversity.
-4. Remaining matching Skills if capacity permits.
+3. Relevant, using task relevance, body novelty, scope/category diversity and whole-record cost.
+4. Weak matching Skills that add enough information for their size.
 
 Required takes precedence over Skills. A skill with strong domain evidence gets capacity before optional knowledge. Four skills and 1,500 skill tokens remain safety limits. The score 14 threshold uses accumulated domain evidence in the existing scoring model (for example, title plus scope, or multiple trigger matches), rather than introducing new skill semantics. Skills omitted by total/token/item constraints are diagnosed individually.
 
@@ -23,24 +23,25 @@ No record is split. An oversized record can be omitted while later fitting Requi
 
 `policyReadiness` precedence remains conflict (`review-required`), unknown applicability (`context-needed`), then delivery failure (`required-incomplete`), then `ready`. All first three states block safe continuation. Allocation completeness and omission diagnostics remain available even when another readiness state takes precedence. Incomplete delivery is not ordinary optimization; inspect omissions and retry after providing an appropriate task boundary or explicitly changing total capacity. The allocator never changes policy or scope itself.
 
-## Relevant marginal continuation
+## Relevant selection
 
-Existing `context.max_items` (default 8) is the initial soft retrieval target. It remains a bounded graph-seed target too. Eligible records are ranked with existing signals; beyond that target a candidate must satisfy all of:
+At each slot, starting with the first, the resolver chooses the fitting record with the highest marginal utility.
 
-- diversity-adjusted score at least 12 and at least 30% of the best candidate's base score;
-- at least three previously unsupplied non-query, non-numeric terms;
-- novel terms at least 20% of its non-query content vocabulary;
-- whole-record token capacity and the 128-record safety ceiling.
+```text
+utility = diversity-adjusted relevance × fraction of new body terms / (1 + estimated tokens / 256)
+```
 
-Novelty is measured against delivered Required and previously selected Relevant. It is an approximate redundancy signal, not semantic equivalence or authority. A rejection does not prevent a later valuable/fitting record from being considered. Traversal can stop when all remaining records are below the monotonic score floor or none can fit. Ranking uses sorted scope/category queues, preserving diversity ordering without sorting the whole candidate set on each step.
+The base score retains lexical, graph, applicability, priority, freshness and purpose signals. An applicable scoped boundary adds 10 points, or 20 when its repository path is named in the task. Multiple matching scope dimensions and a legacy projection of that boundary earn a single boundary bonus. The diversity penalties count previously delivered Relevant from the same scope and category.
 
-This deliberately leaves spare capacity when the next information is weak or redundant. The first target is still governed by existing retrieval eligibility; it is not a guarantee that eight records exist. Settings retain compatibility names (`maxRelevantItems`, `requiredContextBudgetTokens`) in existing contracts; `allocation` gives their unambiguous target/reserve meaning.
+Novelty uses distinct normalized body terms, excluding query terms when other terms are available. The initial comparison includes the delivered Required records and reserved Skills. Each selection updates the remaining candidates' novelty. A rejected or oversized item contributes no coverage. Titles alone cannot make identical bodies novel. At every slot a record needs utility of at least 2, at least one new term, and at least 20% new terms. After the first selection, each winner must reach 40% of the first winner's utility. At or beyond the soft target (`max_items`, default 8), each additional record also needs three new terms and utility of at least 12. The selector stops when no remaining candidate qualifies or 128 have been selected.
 
-## Diagnostics and compatibility
+Size contributes a continuous cost. A long record can still win if it offers the best distinct evidence. The configured token budget is a ceiling. Weak Skills are considered after Relevant against the supplied vocabulary with the same size discount, a utility floor of 2 and an exception for a skill requested by its exact normalized title. Strong Skills keep their existing reservation and all Skills respect the item and token ceilings.
 
-`ContextResult.allocation.version = 2` reports demand, delivery, borrowed tokens, completeness, hard ceilings, beyond-target selection, capacity/safety/marginal omissions, skill allocation, and unused total capacity. Existing metrics remain for compatibility. Required pressure relative to the reserve can be high while delivery is complete; readiness/completeness, not that ratio, decides whether work can continue.
+## Model delivery and inspection
 
-Omitted records retain legacy `reason` plus precise `constraint` where applicable. Retrieval evidence adds `marginal-value`; snapshots retain the actual allocation rather than rerunning retrieval. View Context exposes allocation Details and omitted-record causes; text presentation uses the same Core result. Normal UI remains counts and readiness.
+Prepare, Context and Recall deliver the task and selected instruction, knowledge and skill bodies through the CLI and MCP. The graphical **View context** reads that same prepared selection. Both MCP result channels exclude ranking traces, allocation diagnostics, and rejected candidates. Readiness, total estimated usage and actionable blockers are retained. When Required instructions are missing, Prepare supplies counts and a review handle. The explicit instruction review operation resolves the original omissions. Pending reconciliation has a separate continuation that loads its bounded evidence when needed.
+
+Core retains `ContextResult.allocation.version = 2` for the capacity ledger and bounded internal omission details. Local retrieval evidence remains available for investigation. Neither displaying the prepared snapshot nor retrieving its text representation runs selection again.
 
 Legacy `budgetTokens`/`requiredBudgetTokens` config aliases remain supported. No config edit or knowledge migration is required for this allocator.
 
@@ -52,10 +53,10 @@ Skill curation previously simulated a one-token Required ceiling to retrieve tho
 
 ## Limitations
 
-Token counts remain byte-based estimates of knowledge/skill payload, not a tokenizer count of the entire MCP/JSON envelope or host prompt. Marginal novelty cannot prove semantic redundancy; synonymous notes or incidental vocabulary may be misestimated. Thresholds are deterministic heuristics, tested against synthetic workloads, not a guarantee for arbitrary live project corpora. The first target uses existing retrieval quality. Large genuinely mandatory corpora can still produce incomplete context; the allocator does not silently relax protection.
+Token counts remain byte-based estimates of knowledge/skill payload, not a tokenizer count of the entire MCP/JSON envelope or host prompt. Marginal novelty cannot prove semantic redundancy; synonymous notes or incidental vocabulary may be misestimated. Thresholds are deterministic heuristics, tested against synthetic workloads, not a guarantee for arbitrary live project corpora. Large genuinely mandatory corpora can still produce incomplete context; the allocator does not silently relax protection.
 
 ## Validation
 
 - Server TypeScript build and MCP Apps UI/plugin builds: passed through `npm test` pretest.
 - `git diff --check`: passed.
-- Ten focused allocator regressions cover actual selector fixtures, Required borrowing/completeness and hard ceilings, oversized whole records, strong/weak Relevant, Skill competition, readiness precedence, MCP/text serialization and View Context diagnostics. Existing budget, pressure, curation simulation and instruction-review tests now exercise real total-capacity failures rather than the retired ordinary item stops.
+- Allocator regressions cover selector fixtures, Required borrowing and hard ceilings, oversized records, Relevant novelty, Skill competition, readiness precedence, MCP/text serialization and the selected records shown in View context.

@@ -1,9 +1,10 @@
-import { ContextAllocation, marginalValue, REQUIRED_HARD_ITEMS, REQUIRED_HARD_TOKENS, RELEVANT_HARD_ITEMS } from './context-allocation.js';
-import {buildTaskContext,evaluateApplicability,applicabilityOf,type TaskContextInput} from "./applicability.js";
+import { ContextAllocation, REQUIRED_HARD_ITEMS, REQUIRED_HARD_TOKENS, RELEVANT_HARD_ITEMS } from './context-allocation.js';
+import { marginalUtility, selectRelevant, type ContextCandidate } from "./relevant-selection.js";
+import {buildTaskContext,evaluateApplicability,applicabilityOf,scopeProjection,type TaskContextInput} from "./applicability.js";
 import { RetrievalEvidenceCollector, retrievalTaskContextHash, type RetrievalEvidence } from "./memory-pressure.js";
 import { readConfig } from "./storage.js";
 import { pathScopeRelevant, isPathScope } from "./path-scope.js";
-import { tokens } from "./matching.js";
+import { normalized, tokens } from "./matching.js";
 import { conflictWarnings } from "./bootstrap.js";
 import { listProjectSkills, skillContext, scoreSkill } from "./skills.js";
 import { isStaleSummary, loadMemoryCatalog, memoryHealth, type KnowledgeSummary } from "./memory-index.js";
@@ -72,46 +73,6 @@ function requiredOrder(a: KnowledgeSummary, b: KnowledgeSummary): number {
     || CATEGORY_ORDER.indexOf(a.category) - CATEGORY_ORDER.indexOf(b.category)
     || a.title.localeCompare(b.title)
     || a.id.localeCompare(b.id);
-}
-
-type ContextCandidate = { item: KnowledgeSummary; score: number; signals: ContextSelectionSignal[]; stale: boolean; recencyTime?: number };
-const recencyTie = (a: ContextCandidate, b: ContextCandidate) => (b.recencyTime ?? 0) - (a.recencyTime ?? 0);
-
-function* diverseRank(candidates: ContextCandidate[], limit: number) {
-  // Within each scope/category group the diversity penalty is identical. Sort
-  // once, then compare group heads instead of repeatedly sorting the corpus.
-  const groups = new Map<string, { items: ContextCandidate[]; cursor: number }>();
-  for (const candidate of candidates) {
-    const key = JSON.stringify([candidate.item.scopeRef ?? candidate.item.scope, candidate.item.category]);
-    if (!groups.has(key)) groups.set(key, { items: [], cursor: 0 });
-    groups.get(key)!.items.push(candidate);
-  }
-  const tie = (a:ContextCandidate,b:ContextCandidate) => b.score-a.score || recencyTie(a,b) || a.item.title.localeCompare(b.item.title) || a.item.id.localeCompare(b.item.id);
-  for (const group of groups.values()) group.items.sort(tie);
-  const scopeCounts = new Map<string, number>();
-  const categoryCounts = new Map<string, number>();
-  const utility = (c:ContextCandidate) => c.score*100 - (scopeCounts.get(c.item.scopeRef ?? c.item.scope) ?? 0)*120 - (categoryCounts.get(c.item.category) ?? 0)*30;
-  let visited=0;
-  while (groups.size && visited++ < limit) {
-    let bestKey='', best:ContextCandidate|undefined;
-    for(const [key,group] of groups) {
-      const head=group.items[group.cursor];
-      if(!best || utility(head)>utility(best) || (utility(head)===utility(best) && tie(head,best)<0)){best=head;bestKey=key;}
-    }
-    const group=groups.get(bestKey)!;
-    const next=group.items[group.cursor++];
-    if(group.cursor===group.items.length)groups.delete(bestKey);
-    const scope = next.item.scopeRef ?? next.item.scope;
-    const scopePenalty = (scopeCounts.get(scope) ?? 0) * 1.2;
-    const categoryPenalty = (categoryCounts.get(next.item.category) ?? 0) * 0.3;
-    const signals = [...next.signals];
-    if (scopePenalty) signals.push({ kind: "scope-diversity", label: `Scope diversity penalty: ${scope}`, score: -scopePenalty });
-    if (categoryPenalty) signals.push({ kind: "category-diversity", label: `Category diversity penalty: ${next.item.category}`, score: -categoryPenalty });
-    const ranked = { ...next, signals, rankScore: next.score - scopePenalty - categoryPenalty };
-    yield ranked;
-    scopeCounts.set(scope, (scopeCounts.get(scope) ?? 0) + 1);
-    categoryCounts.set(next.item.category, (categoryCounts.get(next.item.category) ?? 0) + 1);
-  }
 }
 
 export async function getContext(
@@ -187,8 +148,17 @@ export async function getContext(
     .map((item) => {
       const lexical = lexicalScore(queryTokens, item);
       const applicability=decisions.get(item.id)!;
-      if(applicabilityOf(item).kind==='scoped'&&applicability.state==='applicable'){lexical.score+=10*applicability.matched;lexical.signals.push({kind:'scope-token',label:applicability.reasons.join('; '),score:10*applicability.matched});}
-      if (isPathScope(item) && applicability.state==='applicable') { lexical.score += 10; lexical.signals.push({ kind: "scope-token", label: "Exact or descendant repository path", score: 10 }); }
+      const boundary = applicabilityOf(item);
+      if (applicability.state === "applicable" && (boundary.kind === "scoped" || isPathScope(item))) {
+        // A legacy path can represent the same v3 boundary. Credit an applicable
+        // boundary once, with extra specificity for a path named in the task.
+        const namedPath = boundary.kind === "scoped"
+          ? boundary.paths?.some(path => pathScopeRelevant(query ?? "", scopeProjection({kind:"scoped", paths:[path]})))
+          : pathScopeRelevant(query ?? "", item);
+        const score = namedPath ? 20 : 10;
+        lexical.score += score;
+        lexical.signals.push({kind:"scope-token", label:namedPath ? "Repository path named in query" : applicability.reasons.join("; "), score});
+      }
       return { item, ...lexical, stale: isStaleSummary(item, now) };
     })
     .filter(({ item, score, signals }) => { if (score <= 0) evidence?.observe(item, "filtered", "no-match", score, null, signals); return score > 0; });
@@ -264,71 +234,64 @@ export async function getContext(
   let omittedSkillsByItemLimit = 0;
   const skillBudgetTokens = Math.min(1_500, allocation.remaining);
   const strongSkill = (s:typeof matchingSkills[number])=>s.score>=14;
-  function selectSkills(candidates:typeof matchingSkills) {
-  for (const { skill, score, signals } of candidates) {
-    const context = skillContext(skill);
-    const constraint=allocation.take('skill',context.estimatedTokens);
-    if(constraint){if(constraint==='skill-item-ceiling')omittedSkillsByItemLimit++;else omittedSkillsByBudget++;omittedSkills.push({id:skill.id,reason:constraint,estimatedTokens:context.estimatedTokens});continue;}
-    skills.push({ ...context, score, signals });
-    selectedSkillsTokens += context.estimatedTokens;
-    contextTokens += context.estimatedTokens;
-  }
-
+  const suppliedTerms = new Set(requiredSummaries.flatMap(i => i.normalizedContent.split(" ")));
+  function selectSkills(candidates: typeof matchingSkills, optional = false) {
+    for (const {skill, score, signals} of candidates) {
+      const context = skillContext(skill);
+      const terms = [...tokens(context.content)];
+      if (optional && normalized(query ?? "") !== normalized(skill.title)) {
+        const fresh = terms.filter(t => !suppliedTerms.has(t)).length / Math.max(1, terms.length);
+        // One description match (4 points) should support about one short procedure.
+        if (marginalUtility(score, fresh, context.estimatedTokens) < 2) {
+          omittedSkills.push({id:skill.id, reason:"marginal-value", estimatedTokens:context.estimatedTokens});
+          continue;
+        }
+      }
+      const constraint = allocation.take("skill", context.estimatedTokens);
+      if (constraint) {
+        if (constraint === "skill-item-ceiling") omittedSkillsByItemLimit++;
+        else omittedSkillsByBudget++;
+        omittedSkills.push({id:skill.id, reason:constraint, estimatedTokens:context.estimatedTokens});
+        continue;
+      }
+      skills.push({...context, score, signals});
+      selectedSkillsTokens += context.estimatedTokens;
+      contextTokens += context.estimatedTokens;
+      for (const term of terms) suppliedTerms.add(term);
+    }
   }
   selectSkills(matchingSkills.filter(strongSkill));
-  const protectedSkillTokens=selectedSkillsTokens;
+  const protectedSkillTokens = selectedSkillsTokens;
 
-  const rankedIds = new Set<string>();
-  const ranked = diverseRank(matchingRelevant, matchingRelevant.length);
-  const relevant = [];
+  const {selected, omitted} = selectRelevant(matchingRelevant, queryTokens, suppliedTerms, allocation.remaining, maxContextItems);
+  const relevant = await Promise.all(selected.map(c => catalog.load(c.item.id)));
   const relevantSelection: ContextResult["selection"]["relevant"] = {};
-  const omittedRelevant: OmittedContextCandidate[] = [];
-  let omittedRelevantByBudget = 0;
-  let omittedRelevantByItemLimit = 0;
-  let omittedRelevantByMarginalValue=0;
-  const suppliedTerms=new Set(requiredSummaries.flatMap(i=>i.tokens));
-  const peakScore=matchingRelevant.reduce((peak,c)=>Math.max(peak,c.score),0);
-  let outsideReason: 'item-limit'|'marginal-value'|'budget'='item-limit';
-  const minimumRelevantCost=matchingRelevant.reduce((n,c)=>Math.min(n,c.item.estimatedTokens),Infinity);
   let selectedContextualTokens = 0;
   let staleRelevantItems = 0;
-  for (const candidate of ranked) {
-    rankedIds.add(candidate.item.id);
-    let reason: OmittedContextCandidate["reason"] | null = null;
-    const marginal=marginalValue(candidate.item.tokens,queryTokens,suppliedTerms,candidate.rankScore,peakScore);
-    let constraint: ReturnType<ContextAllocation['take']>=null;
-    if(candidate.item.estimatedTokens>allocation.remaining){reason='budget';omittedRelevantByBudget++;constraint='total-capacity';}
-    else if(relevant.length>=maxContextItems&&!marginal.useful){reason='marginal-value';omittedRelevantByMarginalValue++;}
-    else {constraint=allocation.take('relevant',candidate.item.estimatedTokens);if(constraint){reason=constraint==='relevant-item-ceiling'?'item-limit':'budget';if(reason==='item-limit')omittedRelevantByItemLimit++;else omittedRelevantByBudget++;}}
-    if(relevant.length>=maxContextItems)candidate.signals.push({kind:'marginal-value',label:`New information terms: ${marginal.novelTerms}; fraction ${marginal.novelFraction.toFixed(2)}`,score:0});
-    if (reason) {
-      evidence?.observe(candidate.item, "contextual", reason === "budget" ? "context-budget" : reason === "marginal-value" ? "marginal-value" : "item-limit", candidate.score, candidate.rankScore, candidate.signals);
-      if (omittedRelevant.length < MAX_OMITTED_CONTEXT_DETAILS) omittedRelevant.push({ id: candidate.item.id, title: candidate.item.title, category: candidate.item.category, scope: candidate.item.scope, scopeRef: candidate.item.scopeRef, priority: candidate.item.priority, estimatedTokens: candidate.item.estimatedTokens, score: candidate.score, rankScore: candidate.rankScore, signals: candidate.signals, reason, ...(constraint?{constraint}:{}) });
-      if(allocation.remaining<minimumRelevantCost){outsideReason='budget';break;}
-      if(relevant.length>=maxContextItems && candidate.rankScore<Math.max(12,peakScore*0.3)){outsideReason='marginal-value';break;}
-      continue;
+  for (const {item, score, rankScore, signals, stale} of selected) {
+    if (allocation.take("relevant", item.estimatedTokens)) throw new Error("Relevant selection exceeded its allocation");
+    for (const word of item.normalizedContent.split(" ")) suppliedTerms.add(word);
+    selectedContextualTokens += item.estimatedTokens;
+    if (stale) staleRelevantItems++;
+    relevantSelection[item.id] = {applicability:decisions.get(item.id), estimatedTokens:item.estimatedTokens, score, rankScore, signals};
+    evidence?.observe(item, "contextual", "selected", score, rankScore, signals);
+  }
+  contextTokens += selectedContextualTokens;
+  let omittedRelevantByBudget = 0, omittedRelevantByItemLimit = 0, omittedRelevantByMarginalValue = 0;
+  const omittedRelevant: OmittedContextCandidate[] = [];
+  for (const {item, score, rankScore, signals, reason, constraint} of omitted) {
+    if (reason === "budget") omittedRelevantByBudget++;
+    else if (reason === "item-limit") omittedRelevantByItemLimit++;
+    else omittedRelevantByMarginalValue++;
+    evidence?.observe(item, "contextual", reason === "budget" ? "context-budget" : reason, score, rankScore, signals);
+    if (omittedRelevant.length < MAX_OMITTED_CONTEXT_DETAILS) {
+      const {id,title,category,scope,scopeRef,priority,estimatedTokens} = item;
+      omittedRelevant.push({id,title,category,scope,scopeRef,priority,estimatedTokens,score,rankScore,signals,reason,...(constraint ? {constraint} : {})});
     }
-    evidence?.observe(candidate.item, "contextual", "selected", candidate.score, candidate.rankScore, candidate.signals);
-    relevant.push(await catalog.load(candidate.item.id));
-    relevantSelection[candidate.item.id] = { applicability:decisions.get(candidate.item.id), estimatedTokens: candidate.item.estimatedTokens, score: candidate.score, rankScore: candidate.rankScore, signals: candidate.signals };
-    selectedContextualTokens += candidate.item.estimatedTokens;
-    contextTokens += candidate.item.estimatedTokens;
-    if (candidate.stale) staleRelevantItems += 1;
-    for(const token of candidate.item.tokens)suppliedTerms.add(token);
-    if (relevant.length >= RELEVANT_HARD_ITEMS) break;
   }
-  const outsideRankWindow = matchingRelevant.length - rankedIds.size;
-  if(outsideReason==='budget')omittedRelevantByBudget+=outsideRankWindow;else if(outsideReason==='marginal-value')omittedRelevantByMarginalValue+=outsideRankWindow;else omittedRelevantByItemLimit+=outsideRankWindow;
-  for (const candidate of matchingRelevant) if (!rankedIds.has(candidate.item.id)) evidence?.observe(candidate.item, "contextual", outsideReason==='budget'?'context-budget':outsideReason, candidate.score, null, candidate.signals);
-  for (const candidate of matchingRelevant
-    .filter(({ item }) => !rankedIds.has(item.id))
-    .sort((a, b) => b.score - a.score || recencyTie(a, b) || a.item.title.localeCompare(b.item.title) || a.item.id.localeCompare(b.item.id))) {
-    if (omittedRelevant.length >= MAX_OMITTED_CONTEXT_DETAILS) break;
-    omittedRelevant.push({ id: candidate.item.id, title: candidate.item.title, category: candidate.item.category, scope: candidate.item.scope, scopeRef: candidate.item.scopeRef, priority: candidate.item.priority, estimatedTokens: candidate.item.estimatedTokens, score: candidate.score, rankScore: candidate.score, signals: candidate.signals, reason: outsideReason, ...(outsideReason==='item-limit'?{constraint:'relevant-item-ceiling' as const}:outsideReason==='budget'?{constraint:'total-capacity' as const}:{}) });
-  }
-  const omittedRelevantTotal = omittedRelevantByBudget + omittedRelevantByItemLimit + omittedRelevantByMarginalValue;
+  const omittedRelevantTotal = omitted.length;
 
-  selectSkills(matchingSkills.filter(s=>!strongSkill(s)));
+  selectSkills(matchingSkills.filter(s=>!strongSkill(s)), true);
 
   const projectKnowledgeTokens = active.reduce((total, item) => total + item.estimatedTokens, 0);
   const pressure = contextPressure(requiredGlobalCandidateTokens, requiredContextBudgetTokens);
@@ -354,6 +317,7 @@ export async function getContext(
     projectRoot: root,
     allocation: {version:2,required:{demandItems:requiredCandidates.length,demandTokens:requiredGlobalCandidateTokens,selectedItems:required.length,selectedTokens:requiredGlobalTokens,reserveTokens:requiredContextBudgetTokens,borrowedTokens:Math.max(0,requiredGlobalTokens-requiredContextBudgetTokens),complete:requiredGlobalExcludedItems===0&&unknownRequired.length===0&&!blockingConflict,hardTokens:REQUIRED_HARD_TOKENS,hardItems:REQUIRED_HARD_ITEMS},relevant:{candidates:matchingRelevant.length,selected:relevant.length,softTarget:maxContextItems,hardItems:RELEVANT_HARD_ITEMS,beyondTarget:Math.max(0,relevant.length-maxContextItems),omissions:{capacity:omittedRelevantByBudget,safety:omittedRelevantByItemLimit,marginalValue:omittedRelevantByMarginalValue},stopReason:omittedRelevantByItemLimit?'safety-ceiling':omittedRelevantByBudget?'capacity':omittedRelevantByMarginalValue?'marginal-value':'candidates-exhausted'},skills:{candidates:matchingSkills.length,selected:skills.length,tokens:selectedSkillsTokens,protectedTokens:protectedSkillTokens,omitted:omittedSkills},unusedTokens:allocation.remaining},
     policyReadiness,
+    ...(unknownRequired.length ? {scopeNeeded:[...new Set(unknownRequired.flatMap(item => decisions.get(item.id)!.missingScope ?? []))]} : {}),
     taskContext,
     applicability:{unknownRequired:unknownRequired.length,decisions:Object.fromEntries([...required,...relevant,...unknownRequired.slice(0,32),...active.filter(i=>!requiredIds.has(i.id)).slice(0,32)].map(i=>[i.id,decisions.get(i.id)!])),truncated:Math.max(0,unknownRequired.length-32)},
     purpose: options.purpose ?? "work",

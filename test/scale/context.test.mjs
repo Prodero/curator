@@ -135,7 +135,7 @@ test("context bounds are invariant at reproducible 100, 1,000, and 10,000 item s
     const first = await resolveProjectContext(root, "deterministic retry worker queue policy target");
     const second = await resolveProjectContext(root, "deterministic retry worker queue policy target");
     assert.deepEqual(first.relevant.map((item) => item.id), second.relevant.map((item) => item.id));
-    assert.equal(first.relevant.length, 8);
+    assert.ok(first.relevant.length > 0 && first.relevant.length <= 8);
     assert.equal(first.relevant.every((item) => item.title.startsWith("Target")), true);
     assert.ok(first.metrics.contextTokens <= first.limits.contextBudgetTokens);
     assert.ok(first.metrics.requiredGlobalTokens <= first.limits.contextBudgetTokens);

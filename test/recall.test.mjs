@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createServer, PRODERO_TOOLS, PRODERO_MCP_INSTRUCTIONS } from '../dist/server.js';
 import { initializeProject, recallProject, prepareProject, resolveProjectContext, closeProjectSession, recordProjectSession } from '../dist/core/project.js';
+import { modelContext } from '../dist/core/context-delivery.js';
 import { prepareContext } from '../dist/core/context.js';
 import { writeKnowledge } from '../dist/core/memory.js';
 
@@ -20,7 +21,7 @@ async function fixture(t) {
   await fs.mkdir(path.join(root, '.git'));
   await initializeProject(root);
   await writeKnowledge(root, knowledge('rule', { scope: 'global', scopeRef: null, category: 'instruction', kind: 'instruction', enforcement: 'required', priority: 'critical', content: 'Always preserve explicit repository boundaries.' }));
-  for (const [id, category] of [['decision','decision'],['lesson','lesson'],['state','state'],['implementation','constraint']]) await writeKnowledge(root, knowledge(id, { category }));
+  for (const [id, category, content] of [['decision','decision','Routing architecture dispatches typed envelopes.'],['lesson','lesson','Routing architecture retries expired leases.'],['state','state','Routing architecture tracks stable checkpoints.'],['implementation','constraint','Routing architecture isolates durable transactions.']]) await writeKnowledge(root, knowledge(id, { category, content }));
   await writeKnowledge(root, knowledge('unrelated', { title: 'Orchard', content: 'Pear trees need water.', scopeRef: 'orchard' }));
   return root;
 }
@@ -159,6 +160,6 @@ test('CLI recall exposes the same read-only context engine', async t => {
   const { stdout } = await promisify(execFile)(process.execPath, ['dist/cli.js', 'recall', 'routing', '--root', root]);
   const result = JSON.parse(stdout);
   assert.equal(result.snapshot.sessionId, null);
-  assert.deepEqual(selection(result), selection(await recallProject(root, 'routing')));
+  assert.deepEqual(result, JSON.parse(JSON.stringify(modelContext(await recallProject(root, 'routing')))));
   assert.deepEqual(await snapshot(root), before);
 });

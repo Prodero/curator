@@ -29,6 +29,7 @@ export interface TaskContext {
 export interface ApplicabilityDecision {
     state: 'applicable' | 'not_applicable' | 'unknown';
     reasons: string[];
+    missingScope?: string[];
     matched: number;
 }
 export type ApplicableRecord = Scoped & {
@@ -156,7 +157,9 @@ export function evaluateApplicability(record: ApplicableRecord, context: TaskCon
         const match = a.taskKinds.some(k => context.taskKinds.includes(k));
         results.push({ state: match ? 'applicable' : context.taskKinds.length ? 'not_applicable' : 'unknown', reason: match ? `Task kind matched: ${a.taskKinds.filter(k => context.taskKinds.includes(k)).join(', ')}` : context.taskKinds.length ? 'Task kind is outside the configured boundary' : `Task kind is unresolved; needs ${a.taskKinds.join(' or ')}` });
     }
-    return { state: results.some(r => r.state === 'not_applicable') ? 'not_applicable' : results.some(r => r.state === 'unknown') ? 'unknown' : 'applicable', reasons: results.map(r => r.reason), matched: results.filter(r => r.state === 'applicable').length };
+    const missingScope = results.filter(r => r.state === 'unknown').map(r => r.reason);
+    const state = results.some(r => r.state === 'not_applicable') ? 'not_applicable' : missingScope.length ? 'unknown' : 'applicable';
+    return { state, reasons: results.map(r => r.reason), ...(state === 'unknown' ? {missingScope} : {}), matched: results.filter(r => r.state === 'applicable').length };
 }
 export function inferApplicability(content: string, context?: TaskContext): Applicability {
     const own = buildTaskContext(content);

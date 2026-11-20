@@ -167,7 +167,7 @@ same engine after its normal automatic Sync and then associates a work session.
 Purpose is an explicit ranking policy, not another retrieval implementation.
 See [context selection and compatibility](docs/CONTEXT-SELECTION-V2.md).
 
-The prepared `ContextResult` is also the MCP App's transparency snapshot. Core attaches the prepared session ID to that same object; it does not copy canonical bodies or persist an authoritative snapshot. Selected knowledge carries per-item token estimates and the exact lexical, title, scope, priority, diversity, and stale signals that contributed to its deterministic rank. Omitted candidates carry bounded summary metadata only, never eagerly loaded bodies. `View context` is a local UI state toggle over the received tool result, so opening it performs no tool call and cannot drift from what the agent received. Missing snapshot identity renders a graceful unavailable state without resolver fallback.
+Prepare returns a session-bound projection of the Core selection. The agent and the App receive identical selected bodies, readiness, and total estimated context use. Core keeps ranking evidence and bounded omission diagnostics locally. The model receives a review handle when required instructions need inspection and a continuation for pending reconciliation. `View context` displays the received task and bodies without another retrieval. Missing snapshot identity renders an unavailable state.
 
 Canonical knowledge remains flat under `memory/`; scope, category, priority, and status belong in metadata. The schema is intentionally small:
 

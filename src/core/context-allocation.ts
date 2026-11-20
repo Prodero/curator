@@ -27,13 +27,6 @@ export class ContextAllocation {
     return null;
   }
 }
-/** Approximate information novelty, not semantic equivalence. Never applied to Required. */
-export function marginalValue(words:string[], query:Set<string>, supplied:Set<string>, rankScore:number, peakScore:number) {
-  const content=[...new Set(words.filter(t=>!query.has(t)&&!/^\d+$/.test(t)))];
-  const novel=content.filter(t=>!supplied.has(t));
-  const fraction=content.length?novel.length/content.length:0;
-  return {useful:rankScore>=Math.max(12,peakScore*0.3)&&novel.length>=3&&fraction>=0.2,novelTerms:novel.length,novelFraction:fraction};
-}
 export interface AllocationDiagnostics {
   version:2;
   required:{demandItems:number;demandTokens:number;selectedItems:number;selectedTokens:number;reserveTokens:number;borrowedTokens:number;complete:boolean;hardTokens:number;hardItems:number};
