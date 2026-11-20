@@ -1,3 +1,4 @@
+import { modelContext, modelPrepare } from "./core/context-delivery.js";
 import { AGENT_INSTRUCTIONS_PATH } from "./core/templates.js";
 import { MCP_INITIALIZATION_INSTRUCTIONS } from "./core/agent-instructions.js";
 import { SKILL_EXECUTION_ROUTING } from "./skill-instructions.js";
@@ -385,7 +386,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
       const allowed = reconciliationSessions.get(result.project.root)??new Set<string>();
       if(!result.context.policyReadiness?.blocking&&result.memoryTelemetry==='recorded')allowed.add(result.session.id);else allowed.delete(result.session.id);
       reconciliationSessions.set(result.project.root,allowed);
-      return text({ ok: true, action: "prepare", result }, result.context.policyReadiness?.state==="required-incomplete" ? "Required context is incomplete. Inspect omitted policies and retry with appropriate task scope or capacity before continuing; this is not optional context optimization." : result.context.policyReadiness?.state==="context-needed" ? "Enrich taskContext with the work paths, subsystems or task kinds and retry Prepare for this session. No policy approval is needed." : result.context.policyReadiness?.blocking ? "Resolve the applicable required-policy conflict before continuing this task. Retry Prepare after resolution." : `Prodero prepared ${result.context.relevant.length} relevant knowledge item(s) and ${result.context.skills.length} skill(s) for this task.`);
+      return text({ ok: true, action: "prepare", result: modelPrepare(result) }, result.context.policyReadiness?.state==="required-incomplete" ? "Required context is incomplete. Inspect omitted policies and retry with appropriate task scope or capacity before continuing; this is not optional context optimization." : result.context.policyReadiness?.state==="context-needed" ? "Enrich taskContext with the work paths, subsystems or task kinds and retry Prepare for this session. No policy approval is needed." : result.context.policyReadiness?.blocking ? "Resolve the applicable required-policy conflict before continuing this task. Retry Prepare after resolution." : `Prodero prepared ${result.context.relevant.length} relevant knowledge item(s) and ${result.context.skills.length} skill(s) for this task.`);
     },
   );
 
@@ -494,7 +495,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   }, async ({ projectRoot, query, purpose }) => {
     const result = await recallProject(await workspaceRoot( projectRoot), query, purpose);
-    return text({ ok: true, action: "recall", result });
+    return text({ ok: true, action: "recall", result: modelContext(result) });
   });
 
   registerAppTool(
@@ -508,7 +509,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     },
     async ({ projectRoot, task, query }) => {
       const result = await resolveProjectContext(await workspaceRoot( projectRoot), task ?? query);
-      return text({ ok: true, action: "context", result }, `Prodero returned ${result.required.length} required and ${result.relevant.length} relevant knowledge item(s).`);
+      return text({ ok: true, action: "context", result: modelContext(result) }, `Prodero returned ${result.required.length} required and ${result.relevant.length} relevant knowledge item(s).`);
     },
   );
 
@@ -620,7 +621,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.sessionClose,
     {
       title: "Close Prodero Session",
-      description: "Finalize the current Prodero session, optionally with a final batch. Synchronizes session observations into Local Knowledge deterministically before returning success; prepare recovers pending work. Call before the final task answer. For lifecycle text delivery use prodero_text with tool=prodero_session_close and include its explicit one-line Session closed receipt in the final assistant answer, not only commentary or tool output. Preserve actual observation counts and deferred/error states; never claim Session Complete without a successful Close result.",
+      description: "Finalize the current Prodero session, optionally with a final batch. Synchronizes session observations into Local Knowledge deterministically before returning success; prepare recovers pending work. Call before the final task answer. For lifecycle text delivery use prodero_text with tool=prodero_session_close and include its supplied header and one-line Session closed receipt in the final assistant answer, not only commentary or tool output. Preserve actual observation counts and deferred/error states; never claim Session Complete without a successful Close result.",
       inputSchema: { projectRoot: projectRootSchema, sessionId: z.string(), finalEntries: z.array(observationSchema).max(100).optional(), sync: z.boolean().optional().describe("Defaults to true. Set false only to defer synchronization for legacy workflows; prepare recovers it.") },
       _meta: { ui: { resourceUri: PRODERO_LIFECYCLE_RESOURCE_URI } },
     },

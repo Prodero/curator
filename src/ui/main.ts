@@ -1,7 +1,8 @@
 import {applicabilityLabel} from "../core/applicability-label.js";
-import { buildViewModel, renderMetricsHtml, MEMORY_COPY, UPDATE_INSTRUCTIONS } from "../presentation.js";
+import { buildViewModel, MEMORY_COPY, UPDATE_INSTRUCTIONS } from "../presentation.js";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { PRODERO_TOOLS } from "../contracts.js";
+import type { ContextResult } from "../core/types.js";
 import { preparedContextSnapshot } from "../core/context-snapshot.js";
 import "./themes.css";
 import "./style.css";
@@ -106,10 +107,6 @@ function brand(title: string, stateLabel: string, tone = "ready") {
 }
 
 function scopeLabel(item: any) { return item.applicability?`Applies to: ${applicabilityLabel(item)}`:item.scopeRef ? `${item.scope}: ${item.scopeRef}` : item.scope; }
-function scoreLabel(value: number) { return `${value >= 0 ? "+" : ""}${Number.isInteger(value) ? value : value.toFixed(2)}`; }
-function renderSignals(signals: any[] = []) {
-  return signals.length ? `<ul class="selection-signals">${signals.map((signal) => `<li><span>${escapeHtml(signal.label)}</span><em>${scoreLabel(signal.score)}</em></li>`).join("")}</ul>` : `<p class="context-muted">No query-ranking signals apply to required context.</p>`;
-}
 function renderProvenance(item: any) {
   const sessions = [...new Set(item.sourceSessions ?? [])];
   const observations = [...new Set(item.derivedFrom ?? [])];
@@ -121,27 +118,8 @@ function renderKnowledgeClassification(item:any,draft:any,select:(name:string,ch
   if(item.applicability && item.applicability.kind!=='legacy')return `${importance}<p>${escapeHtml(scopeLabel(item))}</p>`;
   return `${importance}<label>Scope${select('scope',[['global','Global'],['module','Module / path'],['task','Task']],draft.scope)}</label><label>Scope reference<input name="scopeRef" maxlength="300" value="${escapeHtml(draft.scopeRef??'')}"></label><label>Scope kind${select('scopeKind',[['','Automatic'],['path','Repository path'],['topic','Topic']],draft.scopeKind??'')}</label>`;
 }
-function renderContextItem(item: any, detail: any, contextual = false) {
-  return `<details class="context-item"><summary><span><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.category ?? "knowledge")} · ${escapeHtml(scopeLabel(item))}</small></span><em>${tokenLabel(detail?.estimatedTokens ?? 0)} est. tokens</em></summary><div class="context-item-body"><div class="context-content">${escapeHtml(item.content ?? "").replace(/\n/g, "<br>")}</div>${detail?.applicability?`<p class="context-muted">${escapeHtml(detail.applicability.reasons.join("; "))}</p>`:""}${contextual ? `<details class="context-subdetail"><summary>Why selected</summary>${renderSignals(detail?.signals)}<p class="context-muted">Retrieval score: ${detail?.rankScore?.toFixed?.(2) ?? detail?.score ?? "—"}</p></details>` : ""}${renderProvenance(item)}</div></details>`;
-}
-function renderSkill(skill: any) {
-  const signals = (skill.signals ?? []).map((signal: any) => ({ label: `${signal.field === "description" ? "Purpose" : signal.field}: ${signal.matches.join(", ")}`, score: signal.score }));
-  return `<details class="context-item"><summary><span><b>${escapeHtml(skill.title)}</b><small>${escapeHtml(skill.category ?? "skill")} · ${escapeHtml(skill.scope ?? "project")}</small></span><em>${tokenLabel(skill.estimatedTokens)} est. tokens</em></summary><div class="context-item-body"><div class="context-content">${escapeHtml(skill.content ?? "").replace(/\n/g, "<br>")}</div><details class="context-subdetail"><summary>Why selected</summary>${renderSignals(signals)}</details></div></details>`;
-}
 function omissionLabel(reason: string) {
   return reason === "marginal-value" ? "Limited additional information beyond the initial selection" : reason === "budget" ? "Did not fit the context budget" : "Item limit reached";
-}
-function renderOmitted(context: any) {
-  const selection = context.selection;
-  const budgetCount = selection?.omittedRelevantByBudget ?? 0;
-  const marginalCount=selection?.omittedRelevantByMarginalValue??0;
-  const itemCount = selection?.omittedRelevantByItemLimit ?? 0;
-  const omitted = budgetCount + itemCount + marginalCount;
-  if (!omitted) return "";
-  const reasons = [{reason:"marginal-value",count:marginalCount}, { reason: "item-limit", count: itemCount }, { reason: "budget", count: budgetCount }].filter(item => item.count > 0).sort((a, b) => b.count - a.count);
-  const primary = reasons.filter(item => item.count === reasons[0].count);
-  const matches = selection.omittedRelevant ?? [];
-  return `<section class="context-saturation" aria-label="Additional matches"><h2>Additional matches · ${omitted}</h2><p>${omitted} knowledge item${omitted === 1 ? " matched" : "s matched"} retrieval signals but ${omitted === 1 ? "was" : "were"} not loaded.</p><p class="omission-primary"><span>Primary reason${primary.length > 1 ? "s" : ""}</span><b>${primary.map(item => omissionLabel(item.reason)).join(" · ")}</b></p><details class="context-subdetail"><summary>Inspect matches${selection.omittedRelevantDetailsTruncated ? ` <span>${matches.length} of ${omitted} matches shown</span>` : ""}</summary><p>${reasons.map(item => `${omissionLabel(item.reason)} · ${item.count}`).join("<br>")}</p><div class="omitted-list">${matches.map((item: any) => `<details><summary><span>${escapeHtml(item.title)}<small>${escapeHtml(item.category)} · ${escapeHtml(scopeLabel(item))}</small></span></summary><p class="context-muted">Retrieval score: ${item.rankScore.toFixed(2)}</p><h3>Why matched</h3>${renderSignals(item.signals)}<p class="omission-primary"><span>Not loaded</span><b>${omissionLabel(item.reason)}${item.constraint?` · ${escapeHtml(item.constraint)}`:''}</b></p></details>`).join("")}</div></details></section>`;
 }
 function requiredOmissionCounts(context:any) {
   const m=context.metrics??{};
@@ -198,61 +176,56 @@ async function instructionAction(action:string,id?:string) {
 }
 
 function renderRequiredBounds(context: any) {
-  const counts=requiredOmissionCounts(context),m=context.metrics??{};
-  if(!counts.total)return '';
-  return `<section class="context-boundary-note${counts.critical?' attention-message':''}"><b>${context.allocation?'Required context incomplete':counts.critical?'Review recommended':'Context optimized'}</b><span>${counts.normal} normal instructions omitted</span><span>${counts.critical} critical omitted${counts.critical?' · could not be loaded':''}</span><div class="actions">${instructionButton(counts.critical?'critical':'review',counts.critical?'Review critical':'Review')}${instructionButton('optimize','Optimize')}</div><details class="context-subdetail"><summary>Selection details</summary><p>${m.requiredGlobalOmittedByBudget??0} exceeded ${context.allocation?'total capacity or the Required safety ceiling':'the reserved token budget'}; ${m.requiredGlobalOmittedByItemLimit??0} exceeded the ${context.limits?.maxRequiredItems??16}-item safety cap. Instructions are ranked by criticality, relevance and scope.</p></details>${message?`<p role="status">${escapeHtml(message)}</p>`:''}</section>`;
+  const counts = requiredOmissionCounts(context);
+  if (!counts.total) return "";
+  return `<section class="context-boundary-note${counts.critical ? " attention-message" : ""}"><b>Required context incomplete</b>
+    <span>${counts.normal} normal instructions omitted</span><span>${counts.critical} critical omitted</span>
+    <div class="actions">${instructionButton(counts.critical ? "critical" : "review", counts.critical ? "Review critical" : "Review")}${instructionButton("optimize","Optimize")}</div>
+    ${message ? `<p role="status">${escapeHtml(message)}</p>` : ""}</section>`;
 }
-function renderOmittedRequired(context: any) {
-  const omitted = context.selection?.omittedRequired ?? [];
-  if (!omitted.length) return "";
-  return `<section class="context-saturation" aria-label="Omitted required instructions"><h2>Required instructions not loaded · ${omitted.length}</h2><details class="context-subdetail"><summary>Inspect required instructions</summary><div class="omitted-list">${omitted.map((item: any) => `<details><summary><span>${escapeHtml(item.title)}<small>${escapeHtml(item.category)} · ${escapeHtml(scopeLabel(item))}</small></span><em>${tokenLabel(item.estimatedTokens)} est. tokens</em></summary><p class="omission-primary"><span>Not loaded</span><b>${omissionLabel(item.reason)}${item.constraint?` · ${escapeHtml(item.constraint)}`:''}</b></p></details>`).join("")}</div></details></section>`;
+function renderContextGroup(title: string, items: any[], renderItem: (item: any) => string) {
+  return `<section class="context-group"><h2>${escapeHtml(title)} <span>${items.length}</span></h2>${items.length ? items.map(renderItem).join("") : `<p class="context-muted">None supplied.</p>`}</section>`;
 }
-function renderContextGroup(title: string, items: any[], renderItem: (item: any) => string, estimatedTokens?: number) {
-  const summary = estimatedTokens === undefined ? "" : `<p class="context-group-summary">${items.length} ${title === "Skills" ? (items.length === 1 ? "skill" : "skills") : (items.length === 1 ? "item" : "items")} · ${tokenLabel(estimatedTokens)} est. tokens</p>`;
-  return `<section class="context-group"><h2>${escapeHtml(title)}${estimatedTokens === undefined ? ` <span>${items.length}</span>` : ""}</h2>${summary}${items.length ? items.map(renderItem).join("") : `<p class="context-muted">None supplied.</p>`}</section>`;
-}
-function renderAllocationDetails(context:any) {
-  const a=context.allocation;
-  if(!a)return '';
-  return `<details class="context-subdetail"><summary>Allocation details</summary><p>Required: ${a.required.selectedItems} / ${a.required.demandItems} records · ${a.required.selectedTokens} / ${a.required.demandTokens} est. tokens · ${a.required.complete?'complete':'incomplete'}</p><p>Reserve: ${a.required.reserveTokens} · borrowed: ${a.required.borrowedTokens} · safety ceilings: ${a.required.hardTokens} tokens / ${a.required.hardItems} records</p><p>Relevant: ${a.relevant.selected} / ${a.relevant.candidates} · ${a.relevant.beyondTarget} beyond target ${a.relevant.softTarget} · stopped: ${escapeHtml(a.relevant.stopReason)}</p><p>Skills: ${a.skills.selected} / ${a.skills.candidates} · ${a.skills.tokens} tokens · ${a.skills.protectedTokens} allocated before Relevant</p>${a.skills.omitted.map((s:any)=>`<p>${escapeHtml(s.id)}: ${escapeHtml(s.reason)}</p>`).join('')}<p>Unused capacity: ${a.unusedTokens} est. tokens</p></details>`;
-}
-function renderContextInspector(context: any) {
+
+function renderContextInspector(context: ContextResult) {
   const snapshot = preparedContextSnapshot(context);
-  if (!snapshot) return `<section class="context-inspector unavailable"><p>Exact prepared context is unavailable. The snapshot may come from an older runtime or missing disposable state. Retrieval was not rerun.</p></section>`;
-  const metrics = snapshot.metrics;
-  const knowledgeCount = snapshot.required.length + snapshot.relevant.length;
-  const provided = `<section class="context-provided" aria-label="Provided to agent"><h3>Provided to agent</h3><p class="provided-counts">${knowledgeCount} knowledge · ${snapshot.skills.length} skill${snapshot.skills.length === 1 ? "" : "s"}</p><p class="provided-tokens">${tokenLabel(metrics.contextTokens)} / ${tokenLabel(metrics.contextBudgetTokens)} est. tokens</p><dl>${[["Required", snapshot.required.length], ["Relevant", snapshot.relevant.length], ["Skills", snapshot.skills.length]].map(([label, count]) => `<div><dt>${label}</dt><dd>${count}</dd></div>`).join("")}</dl></section>`;
-  return `<section class="context-inspector" aria-label="Prepared context"><div class="context-inspector-head"><div><h2>Prepared context</h2><small>Session ${escapeHtml(snapshot.snapshot.sessionId!)}</small></div><button data-action="close-context">Close</button></div>${provided}${renderAllocationDetails(snapshot)}${renderContextGroup("Required", snapshot.required, (item) => renderContextItem(item, snapshot.selection.required[item.id]), metrics.requiredGlobalTokens)}${renderOmittedRequired(snapshot)}${renderContextGroup("Relevant", snapshot.relevant, (item) => renderContextItem(item, snapshot.selection.relevant[item.id], true), metrics.selectedContextualTokens ?? 0)}${renderContextGroup("Skills", snapshot.skills, renderSkill, metrics.selectedSkillsTokens ?? 0)}${renderOmitted(snapshot)}${snapshot.applicability?`<details class="context-subdetail"><summary>Applicability details</summary>${Object.entries(snapshot.applicability.decisions).map(([id,d]:[string,any])=>`<p><b>${escapeHtml(id)}</b> · ${escapeHtml(d.state.replaceAll('_',' '))}<br>${escapeHtml(d.reasons.join('; '))}</p>`).join('')}${snapshot.applicability.truncated?`<p>${snapshot.applicability.truncated} further unresolved policies. Inspect Knowledge for details.</p>`:''}</details>`:''}</section>`;
+  if (!snapshot) return `<p class="context-muted">The prepared context for this session is unavailable.</p>`;
+
+  const section = (title: string, records: { title: string; content: string }[]) => {
+    if (!records.length) return "";
+    const entries = records.map(item => `<article><h3>${escapeHtml(item.title)}</h3><div class="prepared-body">${escapeHtml(item.content)}</div></article>`);
+    return `<section class="prepared-group"><h2>${title}</h2>${entries.join("")}</section>`;
+  };
+  const groups = section("Required instructions", snapshot.required)
+    + section("Relevant knowledge", snapshot.relevant)
+    + section("Skills", snapshot.skills);
+  const task = snapshot.snapshot.task;
+  return `<section class="context-inspector" aria-label="Prepared context">
+    ${task ? `<section class="prepared-task"><h2>Task</h2><p>${escapeHtml(task)}</p></section>` : ""}
+    ${groups || '<p class="prepared-empty">No project context was supplied for this task.</p>'}
+  </section>`;
+}
+
+function contextButton() {
+  return `<button type="button" data-action="${contextExpanded ? "close-context" : "view-context"}" aria-expanded="${contextExpanded}">${contextExpanded ? "Hide context" : "View context"}</button>`;
+}
+function bindContextButton() {
+  host.querySelectorAll<HTMLButtonElement>('button[data-action="view-context"], button[data-action="close-context"]').forEach(button => button.addEventListener("click", () => {
+    contextExpanded = !contextExpanded;
+    render();
+    host.querySelector<HTMLButtonElement>(`button[data-action="${contextExpanded ? "close-context" : "view-context"}"]`)?.focus();
+  }));
 }
 
 function renderContextReady(payload: any) {
-  const result = payload.result;
-  const context = result.context;
-  const m = context.metrics;
-  const viewModel = buildViewModel(payload);
-  const synced = Number(viewModel.metrics.find(m=>m.label === "Synced")!.value);
-  host.innerHTML = `<main class="shell lifecycle-shell">
-    <section class="lifecycle-hero">
-      ${brand("Context Ready", "context ready")}
-      <div class="lifecycle-map" aria-hidden="true"><span>Required</span><i></i><b>P</b><i></i><span>Relevant</span><small>Skills</small></div>
-      <p class="lead compact">What Prodero brought into this task.</p>
-    </section>
-    <section class="panel lifecycle-panel">
-      <div class="metrics lifecycle-metrics">${renderMetricsHtml({...viewModel,metrics:viewModel.metrics.slice(0,4)})}</div>
-      ${renderRequiredBounds(context)}
-      <div class="telemetry-grid">
-        <div class="context-metric"><span>Task context</span><strong>${tokenLabel(m.contextTokens)} <em>/ ${tokenLabel(m.contextBudgetTokens)} est. tokens</em></strong><button data-action="view-context">${contextExpanded ? "Hide context" : "View context"}</button></div>
-        <div><span>Project knowledge</span><strong>${tokenLabel(m.projectKnowledgeTokens)} <em>est. tokens</em></strong></div>
-        <div><span>Knowledge selected</span><strong>${percent(m.contextSelectivity)}</strong></div>
-        <div><span>Required instructions</span><strong>${tokenLabel(m.requiredGlobalTokens)} <em>loaded est. tokens</em></strong></div>
-      </div>
-      ${contextExpanded ? renderContextInspector(context) : ""}
-      <div class="auto-sync"><b>✓</b><span>${synced ? `${synced} previous session(s) synchronized automatically` : "Auto-sync up to date"}</span></div>
-      <p class="context-muted">Task context is prepared by Prodero; it is not the model’s full context window or billing usage.</p>
-      <footer><span>Estimated · UTF-8 bytes / 4</span><b>prodero</b></footer>
-    </section></main>`;
+  const context: ContextResult = payload.result.context;
+  host.innerHTML = `<main class="shell prepared-shell">
+    <header class="prepared-header"><div><h1>Context Ready</h1><p>${tokenLabel(context.metrics.contextTokens)} est. tokens</p></div>${contextButton()}</header>
+    ${renderRequiredBounds(context)}
+    ${contextExpanded ? renderContextInspector(context) : ""}
+  </main>`;
   bindInstructionActions();
-  host.querySelectorAll<HTMLButtonElement>('button[data-action="view-context"], button[data-action="close-context"]').forEach((button) => button.addEventListener("click", () => { contextExpanded = !contextExpanded; render(); }));
+  bindContextButton();
 }
 
 function renderMemoryCompression(sync: any) {
@@ -317,12 +290,13 @@ function renderAttention(payload: any) {
     <section class="lifecycle-hero attention-hero">${brand("Attention", result.context?.policyReadiness?.state==="required-incomplete"?"required context incomplete":result.context?.policyReadiness?.state==="context-needed"?"task context needed":result.uiState?.blocking?"resolve before continuing":"review recommended", "attention")}<p class="lead compact">Prodero found a high-value project-intelligence issue relevant to lifecycle loading.</p></section>
     <section class="panel lifecycle-panel"><div class="attention-list">${items.map((item: any) => `<article><i></i><div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.detail)}</p></div></article>`).join("")}</div>
       ${result.context?renderRequiredBounds(result.context):""}
+      <div class="actions">${result.context ? contextButton() : ""}<button data-action="status" class="primary">View project status <span>↗</span></button></div>
       ${contextExpanded && result.context ? renderContextInspector(result.context) : ""}
-      <div class="actions">${result.context ? `<button data-action="view-context">${contextExpanded ? "Hide context" : "View context"}</button>` : ""}<button data-action="status" class="primary">View project status <span>↗</span></button></div><footer><span>${result.uiState?.blocking?(result.context?.policyReadiness?.state==="required-incomplete"?"required context incomplete":result.context?.policyReadiness?.state==="context-needed"?"Resolve task context before continuing":"Resolve required policies before continuing"):"Execution is not blocked"}</span><span>Canonical conflicts remain explicit</span><b>prodero</b></footer>
+      <footer><span>${result.uiState?.blocking?(result.context?.policyReadiness?.state==="required-incomplete"?"required context incomplete":result.context?.policyReadiness?.state==="context-needed"?"Resolve task context before continuing":"Resolve required policies before continuing"):"Execution is not blocked"}</span><span>Canonical conflicts remain explicit</span><b>prodero</b></footer>
     </section></main>`;
   host.querySelector<HTMLButtonElement>('button[data-action="status"]')?.addEventListener("click", () => void loadStatus(result.project?.root));
   bindInstructionActions();
-  host.querySelectorAll<HTMLButtonElement>('button[data-action="view-context"], button[data-action="close-context"]').forEach((button) => button.addEventListener("click", () => { contextExpanded = !contextExpanded; render(); }));
+  bindContextButton();
 }
 
 function renderOnboarding(project: NonNullable<StatusPayload["project"]>) {

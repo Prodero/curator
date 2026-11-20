@@ -492,7 +492,7 @@ export async function closeProjectSession(start: string | undefined, sessionId: 
   } catch (error) {
     review = {root,sessionId,total:learned.observations,needsReview:1,automatic:0,consolidated:Boolean(synchronization),error:publicDiagnostic(error)};
   }
-  return { ...closed, synchronization, learned, review, proderoMetrics: { tokenCountMethod: TOKEN_COUNT_METHOD, estimated: true, rawSessionTokens: learned.rawSessionTokens }, agentUsage: null, uiState: { view: "session-learned" as const } };
+  return { ...closed, project: { root, name: path.basename(root) }, synchronization, learned, review, proderoMetrics: { tokenCountMethod: TOKEN_COUNT_METHOD, estimated: true, rawSessionTokens: learned.rawSessionTokens }, agentUsage: null, uiState: { view: "session-learned" as const } };
 }
 
 export interface RememberKnowledgeInput {

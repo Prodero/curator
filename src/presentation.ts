@@ -177,28 +177,18 @@ function buildDetailedViewModel(payload: Data): ProderoViewModel {
     metric("Context",`${tokenLabel(r.metrics.contextTokens)} / ${tokenLabel(r.metrics.contextBudgetTokens)}`);
     if(r.policyReadiness?.blocking)vm.notices.push("Required context is incomplete or needs review. Do not continue work.");
     vm.notices.push(...list(r.attention).map(a=>`${a.title}: ${a.detail}`));
-    section("Required instructions not loaded",list(r.selection?.omittedRequired));
     section("Required instructions",r.required);section("Relevant knowledge",r.relevant);section("Skills",r.skills);
-    vm.diagnostics=[{title:"Context diagnostics",items:[{title:"Selection",body:JSON.stringify({metrics:r.metrics,selection:r.selection,policyReadiness:r.policyReadiness},null,2),notes:[]}]}];
   } else if(payload.action === "prepare") {
     vm.title=r.context.policyReadiness?.state==="required-incomplete"?"Prodero · Required context incomplete":r.context.policyReadiness?.state==="context-needed"?"Prodero · Task context needed":r.context.policyReadiness?.blocking?"Prodero · Required policy review":"Prodero · Context Ready";
     const c=r.context,m=c.metrics;
-    if(c.applicability)vm.diagnostics=[{title:"Applicability",items:Object.entries(c.applicability.decisions).map(([id,d]:[string,any])=>({title:id,body:d.state,notes:d.reasons}))}];
-    if(c.allocation)(vm.diagnostics??=[]).push({title:"Context allocation",items:[{title:"Allocation decisions",body:JSON.stringify(c.allocation,null,2),notes:[]}]});
-    if(r.maintenance)(vm.diagnostics??=[]).push({title:"Maintenance diagnostics",items:[{title:"Automatic maintenance",body:JSON.stringify(r.maintenance,null,2),notes:[]}]});
     metric("Required",c.required.length);metric("Relevant",c.relevant.length);metric("Skills",c.skills.length);metric("Synced",r.automaticSync?.sessionsProcessed ?? r.automaticSync?.sessions ?? 0);
     metric("Task context",`${tokenLabel(m.contextTokens)} / ${tokenLabel(m.contextBudgetTokens)} est. tokens`);
-    metric("Project knowledge",`${tokenLabel(m.projectKnowledgeTokens)} est. tokens`);
     const omitted=m.requiredGlobalExcludedItems ?? c.selection?.omittedRequired?.length ?? 0;
     if(omitted) vm.notices.push(`Required context truncated: ${omitted} required instructions were not loaded. Mandatory delivery is incomplete. Inspect total capacity and safety-ceiling omissions before continuing.`);
     vm.notices.push(...(r.warnings ?? []),...list(r.attention ?? c.attention).map(a=>`${a.title}: ${a.detail}`));
     section("Required instructions",c.required);section("Relevant knowledge",c.relevant);section("Skills",c.skills);
-    section("Required instructions not loaded",list(c.selection?.omittedRequired).map(i=>({...i,content:human(i.reason ?? "not loaded")})));
-    section("Additional matches not loaded",list(c.selection?.omittedRelevant).map(i=>({...i,content:human(i.reason ?? "not loaded")})));
-    const additional=(c.selection?.omittedRelevantByBudget??0)+(c.selection?.omittedRelevantByItemLimit??0)+(c.selection?.omittedRelevantByMarginalValue??0);
-    if(additional) vm.notices.push(`${additional} additional relevant matches were not loaded; ${c.selection?.omittedRelevant?.length ?? 0} summaries supplied.`);
     const reviewId=c.snapshot?.reviewId;
-    if(reviewId) {action("Review truncated required instructions","prodero_instruction_review",{reviewId});action("Preview instruction consolidation","prodero_instruction_optimize",{reviewId,action:"preview"});}
+    if(omitted && reviewId) {action("Review truncated required instructions","prodero_instruction_review",{reviewId});action("Preview instruction consolidation","prodero_instruction_optimize",{reviewId,action:"preview"});}
     knowledge();
   } else if(payload.action === "session-close") {
     vm.title="Prodero · Session Learned";

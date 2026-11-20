@@ -119,7 +119,7 @@ test('dismissal preserves history; replay is suppressed, independent observation
   await assert.rejects(previewProjectSkill(root, skill.id), /Only candidate/);
 });
 
-test('new prepared session receives skill, Context Ready and View Context show that exact procedure and signals', async t => {
+test('new prepared session receives skill, Context Ready and View Context show that exact procedure', async t => {
   const { root, skill } = await fixture(t);
   const oldSession = await prepareProject(root, { task: 'Fix cache recovery' });
   assert.deepEqual(oldSession.context.skills, []);
@@ -132,10 +132,10 @@ test('new prepared session receives skill, Context Ready and View Context show t
   assert.ok(next.context.skills[0].content.includes(provenance.derivedFrom));
   const ui = await lifecycleUi();
   const html = ui.render({ action: 'prepare', result: next });
-  assert.match(html, /<strong>1<\/strong><span>Skills<\/span>/);
+  assert.doesNotMatch(html, /never remove the real project cache/);
   const expanded = ui.click('view-context');
-  assert.match(expanded, /<h2>Skills<\/h2><p class="context-group-summary">1 skill ·/); assert.match(expanded, /never remove the real project cache/);
-  assert.match(expanded, /Why selected/); assert.match(expanded, /est. tokens/); assert.match(expanded, /cache, recovery/);
+  assert.match(expanded, /<h2>Skills<\/h2>/); assert.match(expanded, /never remove the real project cache/);
+  assert.doesNotMatch(expanded, /Why selected/);
   for (const query of ['Run tests in a temporary project', 'Update files in src/core', 'Change project status colors', 'Add unrelated task procedure', 'Build project fixtures']) assert.deepEqual((await resolveProjectContext(root, query)).skills, [], query);
   const active = await getProjectSkill(root, skill.id);
   await fs.writeFile(path.join(root, '.prodero', active.path), renderSkill({ ...active, status: 'superseded' }));

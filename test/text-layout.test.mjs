@@ -25,7 +25,7 @@ test('approved layout golden files are actual renderer output, with bounded pane
 });
 test('ready is automatic, estimates only Prodero allocation, and expansions use the supplied snapshot',()=>{
  const vm=buildViewModel(f.ready),op=conversationOperation(f.ready,vm),compact=renderText(vm);
- assert.equal(op.blocking,false);assert.deepEqual(op.numberedActions,[]);assert.deepEqual(op.entryActions,[]);
+ assert.equal(op.blocking,false);assert.deepEqual(op.numberedActions,[]);assert.equal(op.entryActions,undefined);
  assert.doesNotMatch(compact,/Continue\?|Available actions|CLI update boundary/);
  assert.match(compact,/Ready · continuing the task/);assert.match(compact,/4,320 \/ 6,000 est. Prodero tokens/);
  assert.strictEqual(op.context,f.ready.result.context);
@@ -36,11 +36,11 @@ test('ready is automatic, estimates only Prodero allocation, and expansions use 
  assert.doesNotMatch(renderText(buildViewModel(warning)),/Ready · continuing/);assert.match(renderText(buildViewModel(warning)),/Some records require attention/);
 });
 test('compact lifecycle preserves the Core maintenance protocol for the agent without a human queue',()=>{
- const payload=structuredClone(f.ready);payload.result.maintenance={automatic:{checkpoint:'fixture-checkpoint'},unresolvedRetained:2,userInputRequired:false,reconciliation:{instructions:'Use only supplied sources; retain ambiguous originals.'}};
+ const payload=structuredClone(f.ready);payload.result.maintenance={reconciliation:{state:'reasoning-required',continuation:{tool:'prodero_session_reconcile_prepare',arguments:{sessionId:payload.result.session.id}}}};
  const vm=buildViewModel(payload),operation=conversationOperation(payload,vm),compact=renderText(vm);
  assert.strictEqual(operation.maintenance,payload.result.maintenance);assert.strictEqual(operation.context,payload.result.context);
  assert.doesNotMatch(compact,/reconciliation|unresolvedRetained|fixture-checkpoint|Review|question/i);
- assert.match(renderText(vm,true),/fixture-checkpoint/);
+ assert.doesNotMatch(renderText(vm,true),/reconciliation|fixture-checkpoint/);
 });
 test('letter bindings are page-local exact IDs, numbers are separate and input is never a fabricated query',()=>{
  const vm=buildViewModel(f.knowledge),op=conversationOperation(f.knowledge,vm);

@@ -9,12 +9,12 @@ import {createServer} from '../dist/server.js';
 import {buildViewModel,renderText,renderTerminalText} from '../dist/presentation.js';
 import {conversationOperation,LIFECYCLE_PRESENTATION_REPLY} from '../dist/conversation-presentation.js';
 import {textViewFixtures} from './helpers/text-view-fixtures.mjs';
-const plain=t=>assert.doesNotMatch(t,/›_ prodero|╭|╰|```|\*\*\d\.\*\*|moderate memory/);
+const plain=t=>assert.doesNotMatch(t,/╭|╰|```|\*\*\d\.\*\*|moderate memory/);
 
 test('Prepare reports delivered array counts, including zeros, independently of English facts and stored/token metrics',()=>{
  const p=structuredClone(textViewFixtures().ready);p.result.context.required=[];p.result.context.relevant=[];p.result.context.skills=[];
  const vm=buildViewModel(p);vm.conversation.facts=['Fake translated summary with 999 records'];vm.metrics.push({label:'Required',value:999});
- assert.equal(renderText(vm),'**Context Ready**\n\nLoaded 0 project instructions · 0 knowledge records · 0 skills.\n\nContinuing the task.');plain(renderText(vm));
+ assert.equal(renderText(vm),'**›_ prodero** · **Curator**\n\n**Context Ready**\n\nLoaded 0 project instructions · 0 knowledge records · 0 skills.\n\nContinuing the task.');plain(renderText(vm));
  const loaded=structuredClone(textViewFixtures().ready);loaded.result.context.skills=[];const text=renderText(buildViewModel(loaded));assert.match(text,/Loaded 1 project instruction · 1 knowledge record · 0 skills\./);assert.doesNotMatch(text,/999/);
  delete vm.conversation.contextLoaded;assert.match(renderText(vm),/Loaded context counts unavailable/);assert.doesNotMatch(renderText(vm),/Loaded \d/);
 });
@@ -41,6 +41,9 @@ test('MCP repeat Prepare resumes its own session and failed/missing-ID Close nev
  for(const args of [{},{sessionId:'sess_unknown_fixture'}]){const r=await raw('prodero_text',{tool:'prodero_session_close',arguments:args});assert.equal(r.isError,true);assert.equal(r.structuredContent.presentation,undefined);assert.doesNotMatch(r.content.map(c=>c.text??'').join(' '),/\*\*Session closed\*\*|Saved \d/);}
  const p=await text('prodero_prepare',{task:'Inspect an empty fixture'}),id=p.structuredContent.result.session.id,repeated=await text('prodero_prepare',{task:'Inspect an empty fixture',sessionId:id});
  assert.equal(repeated.structuredContent.result.session.id,id);assert.equal(repeated.content[0].text,p.content[0].text);assert.match(p.content[0].text,/Loaded 0 project instructions · 0 knowledge records · 0 skills/);
- const closed=await text('prodero_session_close',{sessionId:id}),again=await text('prodero_session_close',{sessionId:id});assert.equal(closed.content[0].text,'**Session closed** · No observations recorded.');assert.equal(again.content[0].text,'**Session already closed** · No observations recorded.');
+ const header=p.content[0].text.split('\n')[0];
+ const closed=await text('prodero_session_close',{sessionId:id}),again=await text('prodero_session_close',{sessionId:id});
+ assert.equal(closed.content[0].text,`${header}\n\n**Session closed** · No observations recorded.`);
+ assert.equal(again.content[0].text,`${header}\n\n**Session already closed** · No observations recorded.`);
  assert.match(closed.structuredContent.presentation.operational.instructions,/final assistant answer/);assert.match(LIFECYCLE_PRESENTATION_REPLY,/do not invent one or close another session/);assert.match(LIFECYCLE_PRESENTATION_REPLY,/does not establish that the project has no other active sessions/);
 });

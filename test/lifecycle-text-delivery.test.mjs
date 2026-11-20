@@ -45,7 +45,7 @@ test('text gateway lifecycle exposes visible text and specific relay timing, nev
  assert.deepEqual(prepared.structuredContent.presentation.operational.numberedActions,[]);
  const closed=await call('prodero_text',{tool:'prodero_session_close',arguments:{sessionId:prepared.structuredContent.result.session.id}});
  assert.equal(closed.content[0].text,closed.structuredContent.presentation.text);
- assert.match(closed.structuredContent.presentation.operational.instructions,/include its one-line Session closed receipt in the final assistant answer/);
+ assert.match(closed.structuredContent.presentation.operational.instructions,/include its supplied header and one-line Session closed receipt in the final assistant answer/);
  assert.equal(closed.structuredContent.result.learned.syncState,'synchronized');
  const instructions=(await call('prodero_instructions_read')).content[0].text;
  assert.match(instructions,/presentation.resolved is text/);assert.match(instructions,/visible assistant message/);

@@ -161,7 +161,7 @@ test('curated retrieval distinguishes derived recovery from unrelated caching; r
   const session = await prepareProject(root, { task: 'Recover .prodero/.cache after missing derived indexes' });
   assert.equal(session.context.skills.length, 1);
   const ui = await lifecycleUi();
-  assert.match(ui.render({ action: 'prepare', result: session }), /<strong>1<\/strong><span>Skills<\/span>/);
+  ui.render({ action: 'prepare', result: session });
   assert.match(ui.click('view-context'), /never remove the real repository cache/);
   for (const query of ['Test HTTP cache headers', 'Fix npm cache installation', 'Application cache tests', 'test/cache.test.mjs', 'src/core/storage.ts']) assert.deepEqual((await resolveProjectContext(root, query)).skills, [], query);
   assert.ok(scoreSkill('derived index recovery', preview.draft).score > 0);

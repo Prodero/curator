@@ -197,6 +197,9 @@ test('MCP continuation is restricted to sessions prepared on that connection',as
   const foreign=await client.callTool({name:T.sessionReconcilePrepare,arguments:{sessionId:f.sessionId}});assert.equal(foreign.isError,true);
   const prepared=await client.callTool({name:T.prepare,arguments:{task:'Work on Cedar cache snapshots'}});assert.ok(!prepared.isError,JSON.stringify(prepared));
   const sessionId=prepared.structuredContent.result.session.id;
-  const actual=await client.callTool({name:T.sessionReconcilePrepare,arguments:{sessionId}});assert.ok(!actual.isError,JSON.stringify(actual));assert.equal(actual.structuredContent.result.state,'reasoning-required');
+  const notice=prepared.structuredContent.result.maintenance.reconciliation;
+  assert.deepEqual(notice,{state:'reasoning-required',continuation:{tool:T.sessionReconcilePrepare,arguments:{projectRoot:prepared.structuredContent.result.project.root,sessionId}}});
+  assert.doesNotMatch(JSON.stringify(prepared),/"(?:proposalSchema|expectedSources)"/);
+  const actual=await client.callTool({name:notice.continuation.tool,arguments:notice.continuation.arguments});assert.ok(!actual.isError,JSON.stringify(actual));assert.equal(actual.structuredContent.result.state,'reasoning-required');
   const job=actual.structuredContent.result,result=await client.callTool({name:T.sessionReconcilePropose,arguments:{sessionId,jobId:job.jobId,inputHash:job.inputHash,proposal:kept(job)}});assert.ok(!result.isError,JSON.stringify(result));assert.equal(result.structuredContent.result.reason,'kept-both');
 });

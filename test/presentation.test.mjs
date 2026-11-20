@@ -75,7 +75,7 @@ test('text lifecycle and review reuse validation, snapshots, revisions and workf
  assert.deepEqual(JSON.parse(prepared.content[1].text).proderoOperation.context,r.context);
  assert.deepEqual(prepared.content[1].annotations.audience,["assistant"]);
  assert.ok(r.context.snapshot.reviewId);assert.ok(!prepared.structuredContent.presentation.actions.some(a=>a.tool==='prodero_instruction_review'));
- assert.equal(prepared.structuredContent.presentation.operational.context.snapshot.reviewId,r.context.snapshot.reviewId);
+ assert.equal(prepared.structuredContent.presentation.operational.context,undefined);
  const review=await text('prodero_instruction_review',{reviewId:r.context.snapshot.reviewId});assert.equal(review.isError,undefined);assert.match(review.content[0].text,/Required Instruction Review/);
  const optimized=await text('prodero_instruction_optimize',{reviewId:r.context.snapshot.reviewId});assert.equal(optimized.isError,undefined);assert.match(optimized.content[0].text,/Instruction Consolidation/);
  const rejected=await text('prodero_instruction_optimize',{reviewId:r.context.snapshot.reviewId,action:'apply',previewId:optimized.structuredContent.result.previewId});assert.equal(rejected.isError,true);

@@ -22,14 +22,17 @@ test('chat golden examples are native Markdown; the terminal layout is a separat
  assert.match(renderText(buildViewModel(f.home),false,false,true),/\+- >_ PRODERO/);
 });
 
-test('ordinary lifecycle is brief, without brand, budget dashboard or invented saved state',()=>{
+test('Prepare shares the Open header and keeps the lifecycle summary brief',()=>{
  const ready=renderText(buildViewModel(f.ready));noTerminal(ready);assert.match(ready,/Context Ready/);assert.match(ready,/Loaded 1 project instruction · 1 knowledge record · 1 skill/);assert.match(ready,/Continuing the task/);
- assert.doesNotMatch(ready,/prodero|tokens|Session|CLI update boundary/i);
+ assert.equal(ready.split('\n')[0],renderText(buildViewModel(f.home)).split('\n')[0]);
+ assert.doesNotMatch(ready,/tokens|Session|CLI update boundary/i);
+ const context=renderText(buildViewModel({action:'context',result:f.ready.result.context}));assert.doesNotMatch(context,/›_ prodero/);
+ const unnamed=structuredClone(f.ready);delete unnamed.result.project;assert.match(renderText(buildViewModel(unnamed)),/^\*\*›_ prodero\*\*\n\n/);
  const empty=structuredClone(f.ready);empty.result.context.required=[];empty.result.context.relevant=[];empty.result.context.skills=[];assert.match(renderText(buildViewModel(empty)),/Loaded 0 project instructions · 0 knowledge records · 0 skills/);assert.doesNotMatch(renderText(buildViewModel(empty)),/0 required|0 relevant/);
  const full=renderText(buildViewModel(f.ready),false,true);assert.ok(full.includes(f.ready.result.context.required[0].content));assert.match(full,/4,320 \/ 6,000 est. Prodero tokens/);
  const payload={action:'session-close',result:{session:{status:'closed'},learned:{observations:2,rawSessionTokens:20,syncState:'synchronized'}}};
- assert.equal(renderText(buildViewModel(payload)),'**Session closed** · Saved 2 observations.');
- payload.result.learned.syncState='pending-auto-sync';const deferred=renderText(buildViewModel(payload));assert.match(deferred,/Saving deferred/);assert.doesNotMatch(deferred,/\*\*Saved\*\*|prodero|Session Complete/);
+ assert.equal(renderText(buildViewModel(payload)),'**›_ prodero**\n\n**Session closed** · Saved 2 observations.');
+ payload.result.learned.syncState='pending-auto-sync';const deferred=renderText(buildViewModel(payload));assert.match(deferred,/Saving deferred/);assert.doesNotMatch(deferred,/\*\*Saved\*\*|Session Complete/);
  const blocked=renderText(buildViewModel(f.blocked));assert.match(blocked,/Required context incomplete/);assert.match(blocked,/Do not continue/);assert.doesNotMatch(blocked,/Continuing the task/);
  const warning=structuredClone(f.ready);warning.result.warnings=['A source could not be read.'];assert.match(renderText(buildViewModel(warning)),/A source could not be read/);assert.doesNotMatch(renderText(buildViewModel(warning)),/Continuing the task/);
 });

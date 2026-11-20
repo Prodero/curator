@@ -9,5 +9,8 @@
     "max_tokens": 6000,
     "max_items": 8,
     "required_max_tokens": 2000
+  },
+  "presentation": {
+    "theme": "dark-neon"
   }
 }

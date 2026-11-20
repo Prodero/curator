@@ -159,7 +159,7 @@ test("MCP registers Prodero tools, status, and the App resource", async () => {
     assert.match(prepared.structuredContent?.result.session.path, /^\.prodero\/sessions\//);
     assert.equal(prepared.structuredContent?.result.context.metrics.estimated, true);
     assert.equal(prepared.structuredContent?.result.context.snapshot.sessionId, prepared.structuredContent?.result.session.id);
-    assert.equal(prepared.structuredContent?.result.agentUsage, null);
+    assert.equal(prepared.structuredContent?.result.agentUsage, undefined);
     assert.match(prepared.content[0].text, /^Prodero prepared \d+ relevant knowledge item\(s\) and \d+ skill\(s\) for this task\.$/);
     const context = await client.callTool({ name: PRODERO_TOOLS.context, arguments: { projectRoot: root, task: "MCP UI" } });
     assert.equal(context.structuredContent?.action, "context");
@@ -185,10 +185,9 @@ test("MCP registers Prodero tools, status, and the App resource", async () => {
     assert.match(resource.contents[0].text, /Context Ready/);
     assert.match(resource.contents[0].text, /View context/);
     assert.match(resource.contents[0].text, /Prepared context/);
-    assert.match(resource.contents[0].text, /Provided to agent/);
-    assert.match(resource.contents[0].text, /Additional matches/);
-    assert.match(resource.contents[0].text, /Why selected/);
-    assert.match(resource.contents[0].text, /Retrieval was not rerun/);
+    assert.match(resource.contents[0].text, /Relevant knowledge/);
+    assert.doesNotMatch(resource.contents[0].text, /Inspect matches|Applicability details/);
+    assert.match(resource.contents[0].text, /prepared context for this session is unavailable/);
     assert.match(resource.contents[0].text, /Session Learned/);
     assert.match(resource.contents[0].text, /Attention/);
     assert.match(resource.contents[0].text, /Memory maintenance is handled during work/);
@@ -200,7 +199,6 @@ test("MCP registers Prodero tools, status, and the App resource", async () => {
     assert.doesNotMatch(resource.contents[0].text, /hydrateAfterVisiblePaint/);
     assert.doesNotMatch(resource.contents[0].text, /queueMicrotask/, "microtasks cannot guarantee that the loading shell was painted");
     assert.doesNotMatch(resource.contents[0].text, /data-memory-sync|data-curation-action/);
-    assert.match(resource.contents[0].text, /full context window or billing usage/);
     assert.doesNotMatch(resource.contents[0].text, /total model tokens|provider cost/i);
   } finally {
     await client.close();

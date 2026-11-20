@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { modelContext, modelPrepare } from "./core/context-delivery.js";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { captureLocalStdioContext, type LocalStdioContext } from "./mcp-workspace.js";
@@ -170,17 +171,17 @@ async function run(localStdio?: LocalStdioContext) {
   }
 
   if (command === "recall") {
-    console.log(JSON.stringify(await recallProject(rootArg, query ?? ""), null, 2));
+    console.log(JSON.stringify(modelContext(await recallProject(rootArg, query ?? "")), null, 2));
     return;
   }
 
   if (command === "context") {
-    console.log(JSON.stringify(await resolveProjectContext(rootArg, query), null, 2));
+    console.log(JSON.stringify(modelContext(await resolveProjectContext(rootArg, query)), null, 2));
     return;
   }
 
   if (command === "prepare") {
-    console.log(JSON.stringify(await prepareProject(rootArg, { task: query, agent: "cli" }), null, 2));
+    console.log(JSON.stringify(modelPrepare(await prepareProject(rootArg, { task: query, agent: "cli" })), null, 2));
     return;
   }
 

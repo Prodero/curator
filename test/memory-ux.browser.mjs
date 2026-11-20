@@ -7,6 +7,7 @@ import http from 'node:http';
 import {build} from 'esbuild';
 import {memoryUxFixtures} from './helpers/memory-ux-fixtures.mjs';
 import {updateInstructions} from '../dist/core/update.js';
+import {PRODERO_VERSION} from '../dist/core/constants.js';
 const {chromium}=await import(process.env.PRODERO_PLAYWRIGHT_MODULE||'playwright');
 let browser,server,origin,states;
 test.before(async()=>{
@@ -14,7 +15,7 @@ test.before(async()=>{
  states.denseOpen=structuredClone(states.twoAreas);
  states.denseOpen.project.memoryOverview.areas=Array.from({length:20},(_,i)=>({...states.twoAreas.project.memoryOverview.areas[0],id:'area_'+String(i).padStart(20,'0'),label:'Long knowledge title with implementation details that must not appear on the dashboard '+i}));
  const source=(await fs.readFile('src/ui/main.ts','utf8')).replace('import { App } from "@modelcontextprotocol/ext-apps";',`class App { constructor(){window.__app=this;window.__calls=[];window.__messages=[];} connect(){return Promise.resolve();} getHostContext(){return {};} async callServerTool(r){window.__calls.push(r);if(window.__rpc)return window.__rpc(r);throw Error('No unexpected RPC');} async sendMessage(r){window.__messages.push(r);return {};} }`);
- const bundle=await build({stdin:{contents:source,resolveDir:path.resolve('src/ui'),sourcefile:'main.ts',loader:'ts'},bundle:true,write:false,outdir:'out',format:'esm'});
+ const bundle=await build({define:{__PRODERO_VERSION__:JSON.stringify(PRODERO_VERSION)},stdin:{contents:source,resolveDir:path.resolve('src/ui'),sourcefile:'main.ts',loader:'ts'},bundle:true,write:false,outdir:'out',format:'esm'});
  const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).text,css=bundle.outputFiles.find(f=>f.path.endsWith('.css')).text;
  const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><aside id="theme-settings"></aside><div id="app"></div><script type="module">${js}</script></body></html>`;
  server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end(html);});await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});origin=`http://127.0.0.1:${server.address().port}`;browser=await chromium.launch({headless:true});
@@ -65,12 +66,31 @@ test('question preserves the raw numeric answer draft after a rejected save and 
  assert.equal(await page.locator('#curator-answer').inputValue(),answer);assert.equal(await page.evaluate(()=>window.__messages.length),0);
 });
 
-test('healthy Context Ready expands its supplied snapshot locally without an extra Continue step or RPC',async t=>{
- const context=await browser.newContext({viewport:{width:390,height:740}});t.after(()=>context.close());const page=await context.newPage();await page.goto(origin);await page.waitForFunction(()=>window.__app);
- await page.evaluate(payload=>window.__app.ontoolresult({structuredContent:payload}),states.ready);
- assert.match(await page.locator('main').innerText(),/Context Ready/);assert.equal(await page.getByRole('button',{name:/continue/i}).count(),0);assert.equal(await page.locator('.context-inspector').count(),0);
- await page.locator('[data-action="view-context"]').click();assert.equal(await page.locator('.context-inspector').count(),1);assert.match(await page.locator('.context-inspector').innerText(),new RegExp(states.ready.result.session.id));
- await page.locator('[data-action="close-context"]').click();assert.equal(await page.locator('.context-inspector').count(),0);assert.equal(await page.evaluate(()=>window.__calls.length),0);assert.equal(await page.evaluate(()=>window.__messages.length),0);
+test('healthy Context Ready expands its supplied snapshot locally without an extra Continue step or RPC', async t => {
+ const context = await browser.newContext();
+ t.after(() => context.close());
+ const page = await context.newPage();
+ const {required, relevant, skills} = states.ready.result.context;
+ const bodies = [...required, ...relevant, ...skills].map(item => item.content);
+ assert.ok(bodies.length);
+ for (const width of [390, 820]) {
+  await page.setViewportSize({width, height: 740});
+  await page.goto(origin);
+  await page.waitForFunction(() => window.__app);
+  await page.evaluate(payload => window.__app.ontoolresult({structuredContent: payload}), states.ready);
+  const reader = page.getByRole('region', {name: 'Prepared context'});
+  assert.equal(await reader.count(), 0);
+  assert.equal(await page.getByRole('button', {name: /continue/i}).count(), 0);
+  await page.getByRole('button', {name: 'View context'}).click();
+  assert.deepEqual(await reader.locator('.prepared-body').allTextContents(), bodies);
+  assert.equal(await reader.locator('details').count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const hide = page.getByRole('button', {name: 'Hide context', expanded: true});
+  assert.ok(await hide.evaluate(button => button === document.activeElement));
+  await hide.press('Enter');
+  assert.equal(await reader.count(), 0);
+  assert.equal(await page.evaluate(() => window.__calls.length + window.__messages.length), 0);
+ }
 });
 
 test('available update indicator requests terminal instructions once without host execution or a false installed result',async t=>{

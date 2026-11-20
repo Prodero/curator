@@ -16,7 +16,7 @@
 - Close always returns a confirmed, visible final receipt, including zero observations, replay, deferred saving and diagnostic failures.
 - Removed the old routine memory moderation queues, cards and attention prompts from text/visual interfaces; CLI status keeps maintenance diagnostics in explicit JSON rather than nagging counters.
 - Bounded current-session agent reconciliation reuses semantic validation and transactional history for eligible Local knowledge. Protected, ambiguous and unsupported changes preserve originals; no new external provider is required.
-- MCP chat text now uses native Markdown: a small ›_ prodero launch mark, factual project overview, named actions and brief unbranded task/save updates. Terminal CLI/explicit ASCII fallback and visual App contracts remain separate.
+- MCP chat text now uses native Markdown: a shared ›_ prodero header for launch, Prepare and Close, factual project overview, named actions and brief save receipts. Terminal CLI/explicit ASCII fallback and visual App contracts remain separate.
 
 Project schema remains **8** and knowledge schema remains **3**; no canonical schema migration is added. See [compatibility and verification](docs/COMPATIBILITY.md) for the tested artifact and host coverage.
 

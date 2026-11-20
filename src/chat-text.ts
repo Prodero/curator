@@ -8,6 +8,7 @@ export const markdownText = (value: unknown): string => safeText(value).replace(
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const plural = (value: number, noun: string) => `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`;
 const hardBreak = '\\' + '\n';
+const brandHeader = (project?: string) => '**›_ prodero**' + (project ? ` · **${markdownText(project)}**` : '');
 
 export function renderChatText(vm: ProderoViewModel, diagnostics = false, expanded = diagnostics): string {
   const scene = vm.textScene, action = scene?.action, v = vm.conversation;
@@ -34,8 +35,7 @@ export function renderChatText(vm: ProderoViewModel, diagnostics = false, expand
   };
 
   if (scene?.home && !full) {
-    // The small mark belongs to an explicit launch/overview, not every work step.
-    parts.push('**›_ prodero**' + (scene.project ? ` · **${markdownText(scene.project)}**` : ''));
+    parts.push(brandHeader(scene.project));
     const h = scene.home;
     if (h.initialized === true) {
       if(action==='initialized')text('Project memory initialized.');
@@ -57,6 +57,7 @@ export function renderChatText(vm: ProderoViewModel, diagnostics = false, expand
       if (v?.prompt) text(v.prompt);
     }
   } else if (action === 'prepare' || action === 'context') {
+    if (action === 'prepare') parts.push(brandHeader(scene?.project));
     heading(v?.blocking ? v.state : action === 'context' ? 'View Context' : v?.attention.length ? 'Context prepared' : 'Context Ready');
     const loaded=v?.contextLoaded;
     if(loaded&&[loaded.instructions,loaded.knowledge,loaded.skills].every(count)) {
@@ -72,6 +73,7 @@ export function renderChatText(vm: ProderoViewModel, diagnostics = false, expand
       actions();
     }
   } else if (action === 'session-close') {
+    parts.push(brandHeader(scene?.project));
     const receipt=v?.closeReceipt;
     if (receipt) parts.push(`**${markdownText(receipt.label)}** · ${markdownText(receipt.detail)}`);
     else text('Session status unavailable.');

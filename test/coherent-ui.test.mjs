@@ -100,13 +100,13 @@ test('root resolution and pending prepare never paint onboarding before the fina
   assert.doesNotMatch(ui.html, /Not initialized|Initialize Prodero|0/);
   release();
   const response = await pending;
-  assert.equal(response.structuredContent.result.project.initialized, true);
-  assert.equal(response.structuredContent.result.project.knowledgeCount, 2);
+  assert.equal(response.structuredContent.result.context.policyReadiness.state, 'ready');
+  assert.deepEqual(response.structuredContent.result.context.required.map(i=>i.id), ['one', 'two']);
   assert.equal(response.structuredContent.result.context.snapshot.sessionId, response.structuredContent.result.session.id);
   ui.render(response.structuredContent);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ui.renders.length, 1);
-  assert.match(ui.html, /PRODERO · CONTEXT READY/);
+  assert.match(ui.html, /<h1>Context Ready<\/h1>/);
   assert.doesNotMatch(ui.html, /Not initialized|Initialize Prodero/);
 });
 test('fast status is non-renderable and side-effect-free in both UI and text routing', async t => {

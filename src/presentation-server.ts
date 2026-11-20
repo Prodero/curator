@@ -60,11 +60,14 @@ export function presentationTools(server:McpServer,resolveRoot:(explicit?:string
       const sessionId = ['prepare','session-close'].includes(String(payload.action)) ? (payload.result as any)?.session?.id : undefined;
       const group = presentationGroup ? `conversation:${presentationGroup}` : sessionId ? `session:${sessionId}` : undefined;
       const card = resolved === 'ui' && hasUi && group ? cards.issue(root, group) : undefined;
-      const operational = conversationOperation(payload, viewModel, details || diagnostics, diagnostics, plain);
+      const deliversContext = payload.action === "prepare" || payload.action === "context";
+      const showDiagnostics = !deliversContext && diagnostics;
+      const expanded = details || showDiagnostics;
+      const operational = conversationOperation(payload, viewModel, expanded, showDiagnostics, plain);
       // Skill preview already supplies its complete exact Markdown and approval guidance.
       // A generic compact projection must not discard that reviewed procedure.
       const skillCompanion = ['skill-preview','skill-review'].includes(String(payload.action)) ? result.content.find(c=>c.type==='text') : undefined;
-      const humanText = skillCompanion?.type === 'text' ? skillCompanion.text : renderText(viewModel,diagnostics,details || diagnostics,plain);
+      const humanText = skillCompanion?.type === 'text' ? skillCompanion.text : renderText(viewModel,showDiagnostics,expanded,plain);
       // A capable connection can still have a surface where its App is invisible.
       // Keep the existing compact lifecycle fallback; no extra Core call or card.
       const lifecycle = ['prepare','session-close'].includes(String(payload.action));
@@ -72,12 +75,14 @@ export function presentationTools(server:McpServer,resolveRoot:(explicit?:string
       // UI already carries these full Core snapshots in result; retain only the
       // exact relay/action bindings alongside the fallback, avoiding duplication.
       const {context:_context,session:_session,automaticSync:_sync,...fallbackOperational}=operational;
-      return {...result,content:resolved === "text" ? [{type:"text",text:humanText}, {type:"text",text:JSON.stringify({proderoOperation:operational}),annotations:{audience:["assistant"]}}] : [...result.content, {type:"text",text:PRESENTATION_REPLY+fallback+(viewModel.knowledgeTable?`\n\n${humanText}\n\n${JSON.stringify({knowledgeRows:operational.knowledgeRows,numberedActions:operational.numberedActions})}`:""),annotations:{audience:["assistant"]}}],
-        structuredContent:{...payload,projectSettings:{root:settings.root,presentation:settings.presentation,presentationSources:settings.presentationSources,diagnostics:settings.diagnostics},presentation:{requested,resolved,scope:input.presentation === undefined ? "project":"invocation",textFormat:plain ? "terminal":"markdown",actions:resolved === "text" ? operational.availableActions : viewModel.actions,...(resolved === "text" || lifecycle ? {text:humanText,operational:resolved === "text" ? operational : fallbackOperational} : {}),...(card ? {card} : {})}}};
+      const structuredOperation = deliversContext ? {...fallbackOperational} : resolved === "text" ? operational : fallbackOperational;
+      if (deliversContext) delete structuredOperation.maintenance;
+      return {...result,content:resolved === "text" ? [{type:"text",text:humanText}, {type:"text",text:JSON.stringify({proderoOperation:operational}),annotations:{audience:["assistant"]}}] : [...result.content, {type:"text",text:(deliversContext ? operational.instructions + (lifecycle ? "\n\n"+humanText : "") : PRESENTATION_REPLY+fallback)+(viewModel.knowledgeTable?`\n\n${humanText}\n\n${JSON.stringify({knowledgeRows:operational.knowledgeRows,numberedActions:operational.numberedActions})}`:""),annotations:{audience:["assistant"]}}],
+        structuredContent:{...payload,projectSettings:{root:settings.root,presentation:settings.presentation,presentationSources:settings.presentationSources,...(deliversContext ? {} : {diagnostics:settings.diagnostics})},presentation:{requested,resolved,scope:input.presentation === undefined ? "project":"invocation",textFormat:plain ? "terminal":"markdown",actions:resolved === "text" ? operational.availableActions : viewModel.actions,...(resolved === "text" || lifecycle ? {text:humanText,operational:structuredOperation} : {}),...(card ? {card} : {})}}};
     };
     handlers.set(name,(args,extra)=>run({...args,presentation:"text"},extra));
     if(name===PRODERO_TOOLS.curationQuestion)return target.registerTool(name,{...config,inputSchema:z.object({...config.inputSchema,presentation:modeSchema,presentationGroup:groupSchema,details:z.boolean().optional(),diagnostics:z.boolean().optional(),plain:z.boolean().optional()}).strict()},run);
-    return registerAppTool<z.ZodRawShape, z.ZodRawShape>(target,name,{...config,_meta:config._meta ?? {},inputSchema:{...config.inputSchema,presentation:modeSchema,presentationGroup:groupSchema,details:z.boolean().optional().describe("Show full details and proposed wording instead of the compact summary."),plain:z.boolean().optional().describe("Explicit terminal-compatible ASCII fallback with frame and navigation aliases; default chat text is native Markdown."),diagnostics:z.boolean().optional().describe("Include technical diagnostics, allocation evidence and exact workflow data. Implies details.")}},run);
+    return registerAppTool<z.ZodRawShape, z.ZodRawShape>(target,name,{...config,_meta:config._meta ?? {},inputSchema:{...config.inputSchema,presentation:modeSchema,presentationGroup:groupSchema,details:z.boolean().optional().describe("Show full details and proposed wording instead of the compact summary."),plain:z.boolean().optional().describe("Explicit terminal-compatible ASCII fallback with frame and navigation aliases; default chat text is native Markdown."),diagnostics:z.boolean().optional().describe("Include available technical diagnostics and workflow data. Prepare and Context always return selected records only.")}},run);
   }
   function registerGateway() {
     // Register after the server installs its diagnostic boundary. Registering a
