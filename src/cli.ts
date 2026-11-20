@@ -49,8 +49,8 @@ Usage: prodero <command> [--root /absolute/project]
   recall <query>          Recall project knowledge without a session
   context [query]         Inspect retrieved context
   prepare [task]          Prepare context and start a session
-  check-update            Show installed/latest npm version and update instruction
-  update [version] [--yes] Update this npm installation from the terminal
+  check-update            Check the installed stable release or GitHub dev commit
+  update [version] [--yes] Update the installed channel (see update --help)
   help, --help            Show this help
   --version               Show the installed version
 

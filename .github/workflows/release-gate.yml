@@ -36,6 +36,14 @@ jobs:
         env:
           CI_INTEGRATION: ${{ steps.changes.outputs.integration }}
           PRODERO_GATE_OUTPUT: ${{ runner.temp }}/prodero-fast
+          PRODERO_PACK_DEV: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        with:
+          name: curator-dev
+          path: ${{ runner.temp }}/prodero-fast/dev/curator.tgz
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

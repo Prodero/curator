@@ -1,5 +1,6 @@
 import { publicDiagnostic } from "./diagnostics.js";
 import crypto from "node:crypto";
+import { installedDevBuild, latestDevArtifact, type DevBuild } from "./github-dev.js";
 import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -30,7 +31,7 @@ export interface ReleaseSource {
   stage(release: ReleaseMetadata, signal?: AbortSignal): Promise<StagedRelease>;
 }
 export interface UpdateCheck {
-  manualUpdateCommand?: string; developmentOnly?: boolean;
+  manualUpdateCommand?: string; developmentOnly?: boolean; branch?: string; installedCommit?: string; latestCommit?: string;
   current: string; latest: string | null; available: boolean; source: string;
   status: "current" | "update-available" | "unavailable" | "invalid";
   installedSchemaVersion: number; availableSchemaVersion: number | null; error?: string;
@@ -195,6 +196,13 @@ export class NpmReleaseSource implements ReleaseSource {
   async stage(): Promise<StagedRelease> { throw new Error(`Use ${MANUAL_UPDATE_COMMAND}`); }
 }
 
+export class GitHubDevSource implements ReleaseSource {
+  readonly id = "github-dev";
+  constructor(readonly installed: DevBuild, private readonly request: typeof fetch = fetch) {}
+  latest(signal?: AbortSignal) { return latestDevArtifact(this.installed.branch, signal, this.request); }
+  async stage(): Promise<StagedRelease> { throw new Error(`Use ${MANUAL_UPDATE_COMMAND}`); }
+}
+
 export function configuredReleaseSource(environment: NodeJS.ProcessEnv = process.env): ReleaseSource {
   if (environment.PRODERO_RELEASE_SOURCE === "none") return new UnconfiguredReleaseSource();
   if (environment.PRODERO_DEV_UPDATE === "1") {
@@ -204,7 +212,8 @@ export function configuredReleaseSource(environment: NodeJS.ProcessEnv = process
     if (checkout) return new LocalCheckoutReleaseSource(path.resolve(checkout));
     return new UnconfiguredReleaseSource();
   }
-  return new NpmReleaseSource();
+  const build = installedDevBuild();
+  return build ? new GitHubDevSource(build) : new NpmReleaseSource();
 }
 
 function updateAvailable(source: ReleaseSource, release: ReleaseMetadata, installedVersion: string): boolean {
@@ -233,6 +242,18 @@ async function checkReleaseUpdate(source: ReleaseSource = configuredReleaseSourc
 }
 
 export async function checkForUpdate(source: ReleaseSource = configuredReleaseSource(), installedVersion = PRODERO_VERSION): Promise<UpdateCheck> {
+  if (source instanceof GitHubDevSource) {
+    const installed = source.installed;
+    const base = {source:source.id, branch:installed.branch, installedCommit:installed.commit,
+      current:installedVersion + ' @ ' + installed.commit.slice(0,12), latest:null, available:false,
+      installedSchemaVersion:PRODERO_SCHEMA_VERSION, availableSchemaVersion:null, manualUpdateCommand:MANUAL_UPDATE_COMMAND};
+    try {
+      const build = await source.latest(AbortSignal.timeout(5000));
+      if (build.runNumber < installed.runNumber) throw new Error('The latest available build predates this installation.');
+      const available = build.commit !== installed.commit;
+      return {...base, latest:build.commit.slice(0,12), latestCommit:build.commit, available, status:available ? 'update-available' : 'current'};
+    } catch (error) { return {...base, status:'unavailable', error:publicDiagnostic(error)}; }
+  }
   if (!(source instanceof NpmReleaseSource)) {
     const result = await checkReleaseUpdate(source, installedVersion);
     return { ...result, manualUpdateCommand: MANUAL_UPDATE_COMMAND, developmentOnly: source.id !== "unconfigured",
@@ -251,7 +272,7 @@ export async function checkForUpdate(source: ReleaseSource = configuredReleaseSo
 }
 
 export async function installLatest(source: ReleaseSource = configuredReleaseSource(), installedVersion = PRODERO_VERSION): Promise<UpdateResult> {
-  if (source instanceof NpmReleaseSource || source instanceof UnconfiguredReleaseSource) {
+  if (source instanceof GitHubDevSource || source instanceof NpmReleaseSource || source instanceof UnconfiguredReleaseSource) {
     const check = await checkForUpdate(source, installedVersion);
     return { ok: true, status: "manual-update", installedVersion, availableVersion: check.latest, source: source.id, restartRequired: false,
       message: `${check.error ? `${check.error} ` : ""}${UPDATE_INSTRUCTIONS}` };

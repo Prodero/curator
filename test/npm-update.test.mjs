@@ -17,7 +17,7 @@ async function fixture(t,changes={}){
  const installed={name:'@prodero/curator',version:'0.1.0',type:'module',bin:{prodero:'./bin/prodero'},engines:{node:'>=22.14.0 <23'}};await fs.writeFile(path.join(root,'package.json'),JSON.stringify(installed));await fs.writeFile(path.join(root,'bin/prodero'),'#!/usr/bin/env node\n// fixture',{mode:0o755});await fs.symlink(path.join(root,'bin/prodero'),path.join(prefix,'bin/prodero'));
  // The actual controller module is inside the fixture payload and is removed by
  // the install callback, proving it does not import old helpers after replacement.
- await fs.copyFile(new URL('../dist/core/npm-update.js',import.meta.url),path.join(root,'dist/core/npm-update.js'));const api=await import(pathToFileURL(path.join(root,'dist/core/npm-update.js')).href);
+ for(const file of ['npm-update.js','github-dev.js'])await fs.copyFile(new URL('../dist/core/'+file,import.meta.url),path.join(root,'dist/core',file));const api=await import(pathToFileURL(path.join(root,'dist/core/npm-update.js')).href);
  const packageTarget={...installed,version:'0.2.0',...changes},entries=[['package/package.json',JSON.stringify(packageTarget)],['package/bin/prodero','#!/usr/bin/env node\n// prebuilt'],['package/dist/cli.js','// prebuilt']];let artifact=tar(entries),metadata={...packageTarget,dist:{tarball:'https://registry.npmjs.org/@prodero/curator/-/curator-'+packageTarget.version+'.tgz',integrity:'sha512-'+crypto.createHash('sha512').update(artifact).digest('base64')}};
  const calls=[],messages=[],requests=[];const deps={packageRoot:root,entryPath:path.join(prefix,'bin/prodero'),nodePath:node,interactive:true,write:message=>messages.push(message),confirm:async()=>true,request:async url=>{requests.push(String(url));return new Response(String(url).endsWith('.tgz')?artifact:JSON.stringify(metadata));},run:async(nodePath,args,options)=>{calls.push({nodePath,args,options});if(args[1]==='root')return {code:0,stdout:path.join(prefix,'lib/node_modules')+'\n',stderr:''};if(args[1]==='ls')return {code:0,stdout:prefix+'\n'+root+'\n',stderr:''};if(args[1]==='install'){await fs.rm(path.join(root,'dist'),{recursive:true});await fs.writeFile(path.join(root,'package.json'),JSON.stringify(packageTarget));return {code:0,stdout:'installed',stderr:''};}return {code:0,stdout:args[1]==='--version'?packageTarget.version+'\n':'Usage: prodero <command>\n',stderr:''};}};
  return {base,prefix,root,node,npm,installed,packageTarget,entries,api,deps,calls,messages,requests,get metadata(){return metadata;},set metadata(m){metadata=m;},set artifact(bytes){artifact=bytes;metadata.dist.integrity='sha512-'+crypto.createHash('sha512').update(bytes).digest('base64');}};
@@ -63,3 +63,84 @@ test('an alias from prefix A into a separately valid prefix B cannot update B',a
 test('own subprocess exit with inherited descendant output returns bounded incomplete evidence',async t=>{const f=await fixture(t),source=`const {spawn}=require('node:child_process');const c=spawn(process.execPath,['-e','setTimeout(()=>{},10000)'],{stdio:['ignore',process.stdout,process.stderr]});console.log(c.pid);c.unref();`;let pid;try{const started=Date.now(),result=await f.api.runNpmCommand(process.execPath,['-e',source],{cwd:f.base,env:{},timeout:2000});pid=Number(result.stdout.trim());assert.ok(pid>0);assert.equal(result.exited,true);assert.equal(result.code,0);assert.equal(result.outputIncomplete,true);assert.ok(Date.now()-started<1800,'must not wait for descendant output EOF');}finally{if(pid)try{process.kill(pid,'SIGTERM');}catch{}}});
 
 test('own subprocess timeout records actual direct-child exit and returns non-success',async t=>{const f=await fixture(t),result=await f.api.runNpmCommand(process.execPath,['-e','setInterval(()=>{},10000)'],{cwd:f.base,env:{},timeout:100});assert.equal(result.timedOut,true);assert.equal(result.exited,true);assert.equal(result.signal,'SIGTERM');assert.equal(result.code,null);});
+
+const commit = 'ab'.repeat(20);
+const devBuild = {branch:'work/test-channel',commit,runNumber:14};
+const devArtifact = {name:'curator-dev',id:87,size_in_bytes:400,expired:false,digest:'sha256:'+'a'.repeat(64)};
+function devRequests(build, artifact = devArtifact) {
+ return async input => {
+  const url = new URL(input);
+  assert.equal(url.origin,'https://api.github.com');
+  if (url.pathname.endsWith('/actions/workflows/release-gate.yml/runs')) {
+   assert.equal(url.searchParams.get('branch'),build.branch);
+   assert.equal(url.searchParams.get('status'),'success');
+   assert.equal(url.searchParams.get('event'),'push');
+   return Response.json({workflow_runs:[{id:65,run_number:build.runNumber,head_branch:build.branch,head_sha:build.commit,
+    event:'push',status:'completed',conclusion:'success',head_repository:{full_name:'Prodero/curator'}}]});
+  }
+  assert.equal(url.pathname,'/repos/Prodero/curator/actions/runs/65/artifacts');
+  return Response.json({artifacts:[artifact]});
+ };
+}
+
+test('GitHub branch can replace a stable package of the same version and persists its commit',async t=>{
+ const f=await fixture(t,{version:'0.1.0',proderoDevBuild:devBuild});
+ f.deps.request=devRequests(devBuild);
+ f.deps.downloadDev=async a=>{assert.equal(a.artifactId,87);return tar(f.entries);};
+ const updated=await f.api.runNpmUpdate({devBranch:devBuild.branch,commit,yes:true},f.deps);
+ assert.equal(updated.status,'updated');
+ assert.match(updated.message,/work\/test-channel/);
+ assert.equal((await f.api.runNpmUpdate({},f.deps)).status,'current');
+ assert.equal(installs(f).length,1);
+});
+
+test('a pin mismatch, expired build, mismatched embedded identity or declined confirmation never installs',async t=>{
+ const f=await fixture(t,{version:'0.1.0',proderoDevBuild:devBuild}),opts={devBranch:devBuild.branch};
+ f.deps.request=devRequests(devBuild);
+ await denied(f,'DEV_UPDATE_CHANGED',{...opts,commit:'f'.repeat(40),yes:true});
+ f.deps.request=devRequests(devBuild,{...devArtifact,expired:true});
+ await denied(f,'DEV_UPDATE_SOURCE',opts);
+ f.deps.request=devRequests(devBuild);
+ f.deps.downloadDev=async()=>tar(f.entries.map(([p,b])=>[p,p==='package/package.json'?JSON.stringify(f.installed):b]));
+ await denied(f,'DEV_UPDATE_IDENTITY',opts);
+ f.deps.downloadDev=async()=>tar(f.entries);
+ f.deps.confirm=async()=>false;
+ assert.equal((await f.api.runNpmUpdate(opts,f.deps)).status,'cancelled');assert.equal(installs(f).length,0);
+});
+
+test('explicit stable switch replaces the same version of a dev build',async t=>{
+ const f=await fixture(t,{version:'0.1.0'});
+ await fs.writeFile(path.join(f.root,'package.json'),JSON.stringify({...f.installed,proderoDevBuild:devBuild}));
+ assert.equal((await f.api.runNpmUpdate({stableChannel:true},f.deps)).status,'updated');
+ assert.equal(JSON.parse(await fs.readFile(path.join(f.root,'package.json'))).proderoDevBuild,undefined);
+});
+
+test('passive GitHub check reports exact commits and ignores older runs',async()=>{
+ const {GitHubDevSource,checkForUpdate,installLatest}=await import('../dist/core/update.js');
+ const older={...devBuild,commit:'ab'.repeat(19)+'cd',runNumber:13};
+ const current=await checkForUpdate(new GitHubDevSource(devBuild,devRequests(devBuild)),'0.1.0');
+ assert.equal(current.status,'current');assert.equal(current.latestCommit,commit);
+ const source=new GitHubDevSource(older,devRequests(devBuild));
+ const newer=await checkForUpdate(source,'0.1.0');assert.equal(newer.status,'update-available');assert.equal(newer.installedCommit,older.commit);
+ assert.equal((await installLatest(source,'0.1.0')).status,'manual-update');
+ assert.equal((await checkForUpdate(new GitHubDevSource(devBuild,devRequests(older)),'0.1.0')).status,'unavailable');
+});
+
+test('GitHub download verifies the ZIP digest and reads only the named package',async t=>{
+ const {downloadDevPackage}=await import('../dist/core/github-dev.js');
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'curator-github-zip-'));
+ t.after(()=>fs.rm(temp,{recursive:true,force:true}));
+ const source=path.join(temp,'source'),destination=path.join(temp,'download');
+ await fs.mkdir(source);await fs.mkdir(destination);
+ await fs.writeFile(path.join(source,'curator.tgz'),'exact package bytes');
+ const zip=spawnSync('zip',['-q','-','curator.tgz'],{cwd:source});
+ assert.equal(zip.status,0);
+ // Stand-in for gh api. Reject any host or artifact ID other than the exact selected target.
+ const fake=path.join(source,'gh');
+ await fs.writeFile(fake,'#!/bin/sh\n[ "$*" = "api --hostname github.com /repos/Prodero/curator/actions/artifacts/87/zip" ] || exit 2\ncat "$(dirname "$0")/fixture.zip"\n',{mode:0o700});
+ await fs.writeFile(path.join(source,'fixture.zip'),zip.stdout);
+ const before=process.env.PATH;process.env.PATH=source+path.delimiter+before;t.after(()=>{process.env.PATH=before;});
+ const artifact={...devBuild,artifactId:87,size:zip.stdout.length,digest:'sha256:'+crypto.createHash('sha256').update(zip.stdout).digest('hex')};
+ await assert.rejects(downloadDevPackage({...artifact,digest:'sha256:'+'0'.repeat(64)},destination),/SHA-256/);
+ assert.equal((await downloadDevPackage(artifact,destination)).toString(),'exact package bytes');
+});

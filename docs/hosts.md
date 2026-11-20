@@ -141,6 +141,16 @@ The CLI waits for npm and checks the resulting installed version/public command.
 
 Package update does not migrate projects, rewrite host settings/receipts/preferences or switch dev mode. A host saved in dev mode continues to load its existing checkout: updated package is distinct from active dev runtime. After restart, Open/Prepare separately present required project/knowledge migration for review; CLI `migrate` explicitly applies a permitted update. Back up the whole `.prodero` directory before preview migrations and do not downgrade to a runtime unable to read its schema.
 
+### GitHub dev channel
+
+A successful branch push in `Prodero/curator` produces a prebuilt `curator-dev` artifact after the Release gate passes. It contains `curator.tgz` with the source branch, full commit and workflow run number in its package manifest. The installation uses the package runtime and can run independently of a source checkout. A GitHub Release or npm publication is unnecessary.
+
+With a channel-aware Curator installed, run `prodero update --dev BRANCH` once to select a branch. Subsequent `prodero check-update` and `prodero update` follow the branch embedded in the installed package. Different commits of the same package version are distinct updates. For unattended use after closing the hosts, pin the reviewed commit with `prodero update --commit FULL_SHA --yes`. To select the public npm release again, run `prodero update --stable`. The updater enforces its existing version downgrade and installation-layout checks.
+
+For an older Curator, bootstrap once from GitHub Actions. Select a successful **push** on the desired branch in the **Release gate** workflow. Download its **curator-dev** artifact, extract the ZIP, and install its package with `npm install --global --ignore-scripts /absolute/path/to/curator.tgz` after closing hosts using that installation. If a host was explicitly configured for a local checkout, select the installed package with `prodero runtime package --host codex` (or `--host claude`) and reconnect. Subsequent updates use the CLI above.
+
+Metadata checks use the public GitHub API. Terminal downloads require the GitHub CLI signed into github.com with repository read access, plus `unzip`. The updater verifies the artifact ID, size and GitHub SHA-256 digest, checks the package identity against the selected run, previews the destination and installs with lifecycle scripts disabled. An expired artifact or unavailable GitHub service is reported explicitly.
+
 `PRODERO_RELEASE_SOURCE=none` disables passive version checks. Local manifest/check-out staging remains an internal development test adapter, not a production updater or a way to install through MCP. The terminal installer uses its verified public npm source rather than a model-supplied release location.
 
 

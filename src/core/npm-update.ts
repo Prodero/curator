@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {gunzip} from 'node:zlib';
 import {promisify} from 'node:util';
+import {devBuildFrom, devCommit, downloadDevPackage, latestDevArtifact, sameDevBuild, validDevBranch, type DevBuild} from './github-dev.js';
 const unzip=promisify(gunzip);
 const NAME='@prodero/curator',REGISTRY='https://registry.npmjs.org/';
 const stable=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -17,13 +18,14 @@ function fail(code:string,message:string):never{throw new NpmUpdateError(code,me
 export interface CommandResult {code:number|null;stdout:string;stderr:string;timedOut?:boolean;exited?:boolean;outputIncomplete?:boolean;signal?:string|null}
 export interface UpdateDependencies {
  packageRoot?:string;entryPath?:string;nodePath?:string;
+ downloadDev?:typeof downloadDevPackage;
  request?:typeof fetch;run?:(node:string,args:string[],options:{cwd:string;env:NodeJS.ProcessEnv;timeout:number})=>Promise<CommandResult>;
  confirm?:(question:string)=>Promise<boolean>;write?:(message:string)=>void;interactive?:boolean;
 }
-export interface UpdateOptions {targetVersion?:string;yes?:boolean}
+export interface UpdateOptions {targetVersion?:string;yes?:boolean;devBranch?:string;commit?:string;stableChannel?:boolean}
 export interface NpmUpdateResult {ok:boolean;status:'updated'|'current'|'cancelled'|'failed';installedVersion:string|null;targetVersion:string;prefix:string;restartRequired:boolean;message:string;exitCode:number}
-interface Layout {root:string;prefix:string;node:string;npm:string;version:string;identity:string}
-interface Target {name:string;version:string;bin:{prodero:string};engines:{node:string};dist:{tarball:string;integrity:string};scripts?:Record<string,string>}
+interface Layout {root:string;prefix:string;node:string;npm:string;version:string;identity:string;build?:DevBuild}
+interface Target {proderoDevBuild?:DevBuild;name:string;version:string;bin:{prodero:string};engines:{node:string};dist:{tarball:string;integrity:string};scripts?:Record<string,string>}
 // The registry normalizes away ./; allow only these equivalent exact paths.
 const supportedBin=(value:unknown):boolean=>!!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===1&&Object.hasOwn(value,'prodero')&&['bin/prodero','./bin/prodero'].includes((value as Record<string,string>).prodero);
 const comparison=(a:string,b:string)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2];};
@@ -85,7 +87,7 @@ async function layout(deps:UpdateDependencies,temp:string):Promise<Layout>{
  const npmRootResult=await run(node,[npm,'root','--global',...fixed],options),listing=await run(node,[npm,'ls','--global','--parseable','--depth=0',NAME,...fixed],options);
  if(npmRootResult.code!==0||npmRootResult.timedOut||npmRootResult.outputIncomplete||npmRootResult.exited===false||npmRootResult.stdout.trim()!==path.join(prefix,'lib/node_modules')||listing.code!==0||listing.timedOut||listing.outputIncomplete||listing.exited===false||!listing.stdout.trim().split(/\r?\n/).includes(root))fail('NPM_UPDATE_LAYOUT','The verified npm does not recognize this exact global installation. No package was changed.');
  const identities=await Promise.all([entry,node,npm,path.join(npmRoot,'package.json'),path.join(root,'package.json'),path.join(root,'bin/prodero')].map(async file=>{const s=await fs.stat(file);return [file,s.dev,s.ino,s.size,s.mtimeMs,s.uid,s.mode];}));
- return {root,prefix,node,npm,version:pkg.version,identity:JSON.stringify(identities)};
+ return {root,prefix,node,npm,version:pkg.version,build:devBuildFrom(pkg),identity:JSON.stringify(identities)};
 }
 function manifest(value:unknown,version?:string):Target {
  const v=value as Target;
@@ -112,21 +114,60 @@ async function archiveManifest(compressed:Buffer):Promise<{pkg:unknown;files:Set
  }
  if(!pkg||!files.has('bin/prodero')||!files.has('dist/cli.js'))fail('NPM_UPDATE_ARTIFACT','The target is missing its prebuilt public executable or CLI.');return {pkg,files};
 }
-export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependencies={}):Promise<NpmUpdateResult>{
- if(options.targetVersion&&!stable.test(options.targetVersion))fail('NPM_UPDATE_VERSION','Use one exact stable version (for example 0.2.0), without ranges, tags or URLs.');
- if(!deps.interactive&&!(options.yes&&options.targetVersion))fail('NPM_UPDATE_CONFIRMATION','Use an interactive terminal, or explicitly run prodero update <exact-version> --yes after ending work and closing Codex and Claude.');
- const write=deps.write??console.log,temp=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-npm-update-'));let started=false;
- try{
-  await Promise.all(['home','tmp','cache'].map(dir=>fs.mkdir(path.join(temp,dir),{mode:0o700})));await Promise.all(['user.npmrc','global.npmrc'].map(file=>fs.writeFile(path.join(temp,file),'',{mode:0o600})));
-  const current=await layout(deps,temp),request=deps.request??fetch;let target:Target;
-  try{const data=await bounded(await request(`${REGISTRY}@prodero%2fcurator/${options.targetVersion??'latest'}`,{signal:AbortSignal.timeout(15000),redirect:'error'}),1024*1024);target=manifest(JSON.parse(data.toString()),options.targetVersion);}catch(error){if(error instanceof NpmUpdateError)throw error;fail('NPM_UPDATE_REGISTRY','Cannot verify the public npm target. No install started.');}
-  if(comparison(target.version,current.version)<0)fail('NPM_UPDATE_VERSION','Downgrades are not supported. No package was changed.');
-  if(target.version===current.version)return {ok:true,status:'current',installedVersion:current.version,targetVersion:target.version,prefix:current.prefix,restartRequired:false,message:'This exact npm version is already installed. No package was changed.',exitCode:0};
+async function registryTarget(request:typeof fetch,version?:string):Promise<Target>{
+  try {
+    const response = await request(`${REGISTRY}@prodero%2fcurator/${version ?? 'latest'}`, {signal:AbortSignal.timeout(15000), redirect:'error'});
+    const data = await bounded(response, 1024 * 1024);
+    return manifest(JSON.parse(data.toString()), version);
+  } catch (error) {
+    if (error instanceof NpmUpdateError) throw error;
+    fail('NPM_UPDATE_REGISTRY','Cannot verify the public npm target. No install started.');
+  }
+}
+async function registryPackage(target:Target,request:typeof fetch):Promise<Buffer>{
   let url:URL;try{url=new URL(target.dist.tarball);}catch{fail('NPM_UPDATE_TARGET','The npm artifact URL is missing or invalid.');}
   if(url.protocol!=='https:'||url.hostname!=='registry.npmjs.org'||url.port||url.username||url.password||url.search||url.hash||url.pathname!==`/@prodero/curator/-/curator-${target.version}.tgz`||!/^sha512-[A-Za-z0-9+/]{86}==$/.test(target.dist.integrity))fail('NPM_UPDATE_TARGET','Only a verified standard npm registry artifact is supported.');
   let tarball:Buffer;try{tarball=await bounded(await request(url.href,{signal:AbortSignal.timeout(30000),redirect:'error'}),MAX_TARBALL);}catch(error){if(error instanceof NpmUpdateError)throw error;fail('NPM_UPDATE_REGISTRY','Cannot download the verified npm artifact. No install started.');}
   if(`sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`!==target.dist.integrity)fail('NPM_UPDATE_INTEGRITY','The downloaded npm artifact does not match its approved integrity. No install started.');
-  const archived=manifest((await archiveManifest(tarball)).pkg,target.version);if(archived.engines.node!==target.engines.node)fail('NPM_UPDATE_TARGET','The artifact engine metadata differs from the registry.');
+  return tarball;
+}
+
+export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependencies={}):Promise<NpmUpdateResult>{
+ const selectsStable = options.stableChannel || options.targetVersion !== undefined;
+ if (options.devBranch !== undefined && !validDevBranch(options.devBranch)) fail('DEV_UPDATE_ARGUMENT','Invalid GitHub branch name.');
+ if (options.commit !== undefined && !devCommit.test(options.commit)) fail('DEV_UPDATE_ARGUMENT','Expected a full lowercase Git commit SHA.');
+ if (selectsStable && (options.devBranch || options.commit)) fail('DEV_UPDATE_ARGUMENT','Choose either a dev build or a stable release.');
+ if(options.targetVersion&&!stable.test(options.targetVersion))fail('NPM_UPDATE_VERSION','Use one exact stable version (for example 0.2.0), without ranges, tags or URLs.');
+ if(!deps.interactive&&!(options.yes&&(options.targetVersion||options.commit)))fail('NPM_UPDATE_CONFIRMATION','Use an interactive terminal, or pin an exact stable version or dev --commit with --yes after ending work and closing Codex and Claude.');
+ const write=deps.write??console.log,temp=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-npm-update-'));let started=false;
+ try{
+  await Promise.all(['home','tmp','cache'].map(dir=>fs.mkdir(path.join(temp,dir),{mode:0o700})));await Promise.all(['user.npmrc','global.npmrc'].map(file=>fs.writeFile(path.join(temp,file),'',{mode:0o600})));
+  const current=await layout(deps,temp),request=deps.request??fetch;let target:Target;
+  const branch=options.devBranch ?? (selectsStable ? undefined : current.build?.branch);
+  let tarball:Buffer;
+  let build:DevBuild|undefined;
+  if(branch){
+    const artifact=await latestDevArtifact(branch,AbortSignal.timeout(15000),request).catch(error=>fail('DEV_UPDATE_SOURCE',error.message));
+    if(options.commit && artifact.commit!==options.commit)fail('DEV_UPDATE_CHANGED','The successful build differs from the requested commit. Check the branch again.');
+    if(current.build?.branch===branch && artifact.runNumber<current.build.runNumber)fail('DEV_UPDATE_CHANGED','The available build predates this installation.');
+    if(sameDevBuild(current.build,artifact))return {ok:true,status:'current',installedVersion:current.version,targetVersion:current.version,prefix:current.prefix,restartRequired:false,message:'Already installed dev '+branch+' at '+artifact.commit+'.',exitCode:0};
+    tarball=await (deps.downloadDev??downloadDevPackage)(artifact,temp).catch(error=>fail('DEV_UPDATE_DOWNLOAD',error.message));
+    target=manifest((await archiveManifest(tarball)).pkg);
+    build=devBuildFrom(target);
+    if(!sameDevBuild(build,artifact)||build?.runNumber!==artifact.runNumber)fail('DEV_UPDATE_IDENTITY','The package does not identify the selected GitHub branch, commit and run.');
+  }else{
+    if(options.commit)fail('DEV_UPDATE_ARGUMENT','Specify a dev branch or use an installed dev package with --commit.');
+    target=await registryTarget(request,options.targetVersion);
+    if(!current.build && target.version===current.version)return {ok:true,status:'current',installedVersion:current.version,targetVersion:target.version,prefix:current.prefix,restartRequired:false,message:'This exact npm version is already installed. No package was changed.',exitCode:0};
+    if(comparison(target.version,current.version)<0)fail('NPM_UPDATE_VERSION','Downgrades are not supported. No package was changed.');
+    tarball=await registryPackage(target,request);
+    const archived=manifest((await archiveManifest(tarball)).pkg,target.version);
+    if(archived.engines.node!==target.engines.node||devBuildFrom(archived))fail('NPM_UPDATE_TARGET','The archive differs from the selected stable release.');
+  }
+  if (build) {
+    if (comparison(target.version,current.version)<0) fail('NPM_UPDATE_VERSION','Downgrades are not supported. No package was changed.');
+    write('GitHub dev branch '+build.branch+' at '+build.commit);
+  }
   write(`Update ${NAME}: ${current.version} → ${target.version}\nDestination: ${current.prefix}\nInstall scripts are disabled. Standard npm production dependencies will be resolved from the public registry.\nFinish work and close Codex and Claude before continuing. This command does not detect or close running applications.`);
   if(options.yes)write('--yes confirms that you have finished work and closed Codex and Claude.');
   if(!options.yes&&!await deps.confirm?.('Have you finished work and closed Codex and Claude? Continue with this update? [y/N] '))return {ok:false,status:'cancelled',installedVersion:current.version,targetVersion:target.version,prefix:current.prefix,restartRequired:false,message:'Update cancelled. No package was changed.',exitCode:1};
@@ -138,11 +179,12 @@ export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependenc
   // From this boundary onward use only builtin readers/child-process code already
   // loaded above. Never import new helpers from the replaced installation.
   const pkg=JSON.parse(await fs.readFile(path.join(current.root,'package.json'),'utf8'));
-  if(pkg.name!==NAME||pkg.version!==target.version||!supportedBin(pkg.bin)||await fs.realpath(path.join(current.prefix,'bin/prodero'))!==path.join(current.root,'bin/prodero'))fail('NPM_UPDATE_VERIFY','npm finished, but the installed package or public executable does not match the target. Keep applications closed and repair the npm installation.');
+  const installedBuild=devBuildFrom(pkg);
+  if(pkg.name!==NAME||pkg.version!==target.version||!sameDevBuild(installedBuild,build)||installedBuild?.runNumber!==build?.runNumber||!supportedBin(pkg.bin)||await fs.realpath(path.join(current.prefix,'bin/prodero'))!==path.join(current.root,'bin/prodero'))fail('NPM_UPDATE_VERIFY','npm finished, but the installed package or public executable does not match the target. Keep applications closed and repair the npm installation.');
   await fs.access(path.join(current.prefix,'bin/prodero'),fs.constants.X_OK);
   const version=await run(current.node,[path.join(current.root,'bin/prodero'),'--version'],{...execOptions,timeout:15000}),help=await run(current.node,[path.join(current.root,'bin/prodero'),'--help'],{...execOptions,timeout:15000});
   if(version.outputIncomplete||help.outputIncomplete||version.exited===false||help.exited===false||version.timedOut||help.timedOut||version.code!==0||version.stdout.trim()!==target.version||help.code!==0||!help.stdout.includes('Usage: prodero'))fail('NPM_UPDATE_VERIFY','The installed target failed its CLI smoke checks. Keep applications closed and repair the npm installation.');
-  return {ok:true,status:'updated',installedVersion:target.version,targetVersion:target.version,prefix:current.prefix,restartRequired:true,message:`Installed ${NAME}@${target.version} and verified its public CLI. Reopen Codex or Claude and reconnect MCP to load the new runtime. Project data and saved host/dev selections were not changed by this updater.`,exitCode:0};
+  return {ok:true,status:'updated',installedVersion:target.version,targetVersion:target.version,prefix:current.prefix,restartRequired:true,message:`Installed ${NAME}@${target.version}${build?' (dev '+build.branch+' at '+build.commit+')':''} and verified its public CLI. Reopen Codex or Claude and reconnect MCP to load the new runtime. Project data and saved host/dev selections were not changed by this updater.`,exitCode:0};
  }catch(error){if(error instanceof NpmUpdateError)throw error;throw new NpmUpdateError(started?'NPM_UPDATE_VERIFY':'NPM_UPDATE_FAILED',started?'The update outcome could not be verified. Keep applications closed and inspect/repair the npm installation before retrying.':'The npm installation or target could not be verified. No install started.');}
  finally{await fs.rm(temp,{recursive:true,force:true}).catch(()=>{});}
 }

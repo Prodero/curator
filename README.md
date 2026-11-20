@@ -114,6 +114,8 @@ The [maintenance contract](docs/V0.3.0-MAINTENANCE.md) describes automatic work,
 
 Where the host supports MCP Apps, Curator provides a graphical interface. Otherwise, use text mode: **“Show Prodero as text.”** In 0.3.0, chat uses compact native Markdown with a shared `›_ prodero` header for launch, Prepare and Close. The terminal keeps its own renderer. See [text behavior and examples](docs/V0.3.0-CHAT-TEXT.md). You do not need to memorize CLI commands.
 
+For development builds from a GitHub branch, see the [dev channel setup and update commands](docs/hosts.md#github-dev-channel).
+
 ## Main capabilities
 
 - **Task context:** bounded selection of relevant knowledge and reusable skills.

@@ -53,3 +53,22 @@ await fs.rename(checkout,path.join(root,'checkout-offline'));
 await run(process.execPath,[path.join(root,'artifact-smoke.mjs'),prefix,path.join(root,'project'),tarball],root,'artifact-smoke.log');
 }
 const summary={ok:true,mode,integration,durationMs:Math.round(performance.now()-started),timings,node:process.version,platform:process.platform,arch:process.arch,tarball,sha256:crypto.createHash('sha256').update(await fs.readFile(tarball)).digest('hex'),files:pack.files.length,unpackedSize:pack.unpackedSize};await fs.writeFile(path.join(root,'result.json'),JSON.stringify(summary,null,2)+'\n');console.log(JSON.stringify(summary,null,2));
+
+// Only the push workflow requests a branch package. The ordinary release archive keeps its original identity.
+if (process.env.PRODERO_PACK_DEV === 'true') {
+  const build = integration ? path.join(root,'checkout-offline') : checkout;
+  const manifest = path.join(build,'package.json');
+  const original = await fs.readFile(manifest,'utf8');
+  const pkg = JSON.parse(original);
+  pkg.proderoDevBuild = {branch:process.env.GITHUB_REF_NAME, commit:process.env.GITHUB_SHA, runNumber:Number(process.env.GITHUB_RUN_NUMBER)};
+  const {devBuildFrom} = await import(pathToFileURL(path.join(build,'dist/core/github-dev.js')).href);
+  devBuildFrom(pkg);
+  const output = path.join(root,'dev');
+  await fs.mkdir(output,{recursive:true});
+  try {
+    await fs.writeFile(manifest,JSON.stringify(pkg,null,2)+'\n');
+    const devPack = JSON.parse(await run('npm',['pack','--ignore-scripts','--json'],build,'dev-pack.json'))[0];
+    await validatePackage(build,devPack,hasSecret);
+    await fs.rename(path.join(build,devPack.filename),path.join(output,'curator.tgz'));
+  } finally { await fs.writeFile(manifest,original); }
+}

@@ -1,16 +1,18 @@
 import {createInterface} from 'node:readline/promises';
-import {runNpmUpdate,NpmUpdateError,type UpdateDependencies} from './core/npm-update.js';
+import {runNpmUpdate,NpmUpdateError,type UpdateOptions,type UpdateDependencies} from './core/npm-update.js';
 const help=`Usage: prodero update [exact-version] [--yes]
+       prodero update --dev BRANCH [--commit SHA] [--yes]
+       prodero update --stable [exact-version] [--yes]
 
 Finish work and close Codex and Claude before updating. The terminal waits for
 npm and verifies the installed CLI; reopen your applications and reconnect afterward.
 Only an ordinary same-user global npm installation with Node 22.14–22.x/npm 10.9.x
 is supported. Install scripts are disabled; project and host settings are untouched.
 
-Without a version, an interactive terminal checks the latest public release.
-Non-interactive use requires an exact stable version and --yes, confirming that
-work has ended and applications are closed. Equal versions are a no-op; downgrades
-are refused. No sudo, automatic application closing or package rollback is used.`;
+Without a target, check the channel of this installation. --dev selects a GitHub
+branch and its latest successful push build (requires gh login and unzip).
+--stable selects public npm. For non-interactive updates pin a stable version
+or a full dev commit and pass --yes. Restart your hosts after installation.`;
 /** Closing stdin or Ctrl-C at the maintenance prompt is a refusal. */
 export function terminalConfirmation(question:string,input:NodeJS.ReadableStream=process.stdin,output:NodeJS.WritableStream=process.stdout):Promise<boolean>{
  const terminal=createInterface({input,output});
@@ -18,10 +20,18 @@ export function terminalConfirmation(question:string,input:NodeJS.ReadableStream
 }
 export async function updateCommand(args:string[],dependencies:UpdateDependencies={}):Promise<number>{
  if(args.length===1&&['--help','-h'].includes(args[0])){(dependencies.write??console.log)(help);return 0;}
- let yes=false,targetVersion:string|undefined;
- for(const arg of args){if(arg==='--yes'){if(yes)throw new NpmUpdateError('NPM_UPDATE_ARGUMENT','Specify --yes only once.');yes=true;}else if(arg.startsWith('-')||targetVersion!==undefined)throw new NpmUpdateError('NPM_UPDATE_ARGUMENT','Use prodero update [exact-version] [--yes].');else targetVersion=arg;}
+ const options:UpdateOptions={};
+ for(let i=0;i<args.length;i++){
+   const arg=args[i];
+   if(arg==='--yes' && !options.yes) options.yes=true;
+   else if(arg==='--stable' && !options.stableChannel) options.stableChannel=true;
+   else if(arg==='--dev' && options.devBranch===undefined && args[i+1] && !args[i+1].startsWith('-')) options.devBranch=args[++i];
+   else if(arg==='--commit' && options.commit===undefined && args[i+1] && !args[i+1].startsWith('-')) options.commit=args[++i];
+   else if(!arg.startsWith('-') && options.targetVersion===undefined) options.targetVersion=arg;
+   else throw new NpmUpdateError('NPM_UPDATE_ARGUMENT','Use prodero update --help for channel and version options.');
+ }
  const write=dependencies.write??console.log;
  const confirm=dependencies.confirm??terminalConfirmation;
- try{const result=await runNpmUpdate({targetVersion,yes},{...dependencies,write,confirm,interactive:dependencies.interactive??Boolean(process.stdin.isTTY&&process.stdout.isTTY)});write(result.message);return result.exitCode;}
+ try{const result=await runNpmUpdate(options,{...dependencies,write,confirm,interactive:dependencies.interactive??Boolean(process.stdin.isTTY&&process.stdout.isTTY)});write(result.message);return result.exitCode;}
  catch(error){if(error instanceof NpmUpdateError){write(`${error.code}: ${error.message}`);return error.exitCode;}write('NPM_UPDATE_FAILED: Cannot complete or verify this update. Inspect this npm installation before retrying.');return 1;}
 }
