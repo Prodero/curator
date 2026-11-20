@@ -80,6 +80,14 @@ async function reviewLocked(root: string, sessionId: string, provider?: Intellig
 export async function reviewSessionKnowledge(root:string,sessionId:string,provider?:IntelligenceProvider) {
  return withSyncLock(root,async()=>{await recoverSyncTransaction(root);return reviewLocked(root,sessionId,provider);},{waitMs:5000});
 }
+/** The close card reads this session's facts without carrying review controls or reconciliation evidence. */
+export function sessionLearningEntries(review: Awaited<ReturnType<typeof reviewSessionKnowledge>>) {
+ const records = new Map([...review.items.flatMap(item => item.outputs), ...review.knowledge].map(item => [item.id, item]));
+ return {
+  knowledge: [...records.values()].map(({title, content, status}) => ({title, content, status})),
+  observations: review.items.filter(item => !item.outputs.length).map(({title, content, type}) => ({title, content, type})),
+ };
+}
 export async function mutateSessionKnowledge(root:string,raw:z.input<typeof sessionReviewMutationSchema>,provider?:IntelligenceProvider) {
  const input=sessionReviewMutationSchema.parse(raw);
  return withSyncLock(root,async()=>{

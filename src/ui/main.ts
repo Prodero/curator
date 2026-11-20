@@ -1,5 +1,6 @@
 import {applicabilityLabel} from "../core/applicability-label.js";
-import { buildViewModel, MEMORY_COPY, UPDATE_INSTRUCTIONS } from "../presentation.js";
+import { buildViewModel, MEMORY_COPY, UPDATE_INSTRUCTIONS, sessionCloseReceipt } from "../presentation.js";
+import type {sessionLearningEntries} from "../core/session-review.js";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { PRODERO_TOOLS } from "../contracts.js";
 import type { ContextResult } from "../core/types.js";
@@ -44,7 +45,8 @@ let instructionReturn = false;
 let busyAction: string | null = null;
 let message = "";
 let statusRequest: Promise<void> | null = null;
-let contextExpanded = false;
+let detailsExpanded = false;
+let sessionEntries: ReturnType<typeof sessionLearningEntries> | undefined;
 let pluginsView: any = null;
 let skillsView: any = null;
 let skillDetail: any = null;
@@ -96,7 +98,6 @@ function escapeHtml(value: string) { return value.replace(/[&<>'"]/g, (c) => ({ 
 function metric(value: string | number, label: string, detail?: string) { return `<div class="metric"><strong>${value}</strong><span>${label}</span>${detail ? `<small>${detail}</small>` : ""}</div>`; }
 function statusMetric(value: number | undefined, label: string, detail?: string) { return metric(value === undefined ? "—" : value, label, detail); }
 function tokenLabel(value = 0) { return value >= 1_000 ? `${(value / 1_000).toFixed(value >= 10_000 ? 1 : 2).replace(/\.0$/, "")}K` : String(value); }
-function percent(value = 0) { return `${(value * 100).toFixed(value < 0.1 ? 1 : 0)}%`; }
 function formatLastSync(value: string | null | undefined) {
   if (!value) return "Never";
   const date = new Date(value);
@@ -157,7 +158,7 @@ async function instructionAction(action:string,id?:string) {
       const payload=await call(PRODERO_TOOLS.knowledge,{id});knowledgeView=payload.result;knowledgeRoot=root;knowledgeFilters=payload.result.options;instructionReturn=true;
     } else if(action==='refresh-prepare') {
       const payload=await call(PRODERO_TOOLS.prepare,{sessionId:instructionReview?.sessionId??context?.snapshot?.sessionId,task:instructionReview?.task??context?.query??undefined});
-      lifecycle=payload;instructionReview=null;instructionOptimization=null;contextExpanded=false;
+      lifecycle=payload;instructionReview=null;instructionOptimization=null;detailsExpanded=false;
     } else if(!reviewId) {
       if(action==='optimize')throw Error('Prepare again to create an exact review snapshot before optimizing.');
       const all=context?.selection?.omittedRequired??[],counts=requiredOmissionCounts(context??{});
@@ -191,14 +192,9 @@ function renderContextInspector(context: ContextResult) {
   const snapshot = preparedContextSnapshot(context);
   if (!snapshot) return `<p class="context-muted">The prepared context for this session is unavailable.</p>`;
 
-  const section = (title: string, records: { title: string; content: string }[]) => {
-    if (!records.length) return "";
-    const entries = records.map(item => `<article><h3>${escapeHtml(item.title)}</h3><div class="prepared-body">${escapeHtml(item.content)}</div></article>`);
-    return `<section class="prepared-group"><h2>${title}</h2>${entries.join("")}</section>`;
-  };
-  const groups = section("Required instructions", snapshot.required)
-    + section("Relevant knowledge", snapshot.relevant)
-    + section("Skills", snapshot.skills);
+  const groups = entrySection("Required instructions", snapshot.required)
+    + entrySection("Relevant knowledge", snapshot.relevant)
+    + entrySection("Skills", snapshot.skills);
   const task = snapshot.snapshot.task;
   return `<section class="context-inspector" aria-label="Prepared context">
     ${task ? `<section class="prepared-task"><h2>Task</h2><p>${escapeHtml(task)}</p></section>` : ""}
@@ -206,81 +202,60 @@ function renderContextInspector(context: ContextResult) {
   </section>`;
 }
 
-function contextButton() {
-  return `<button type="button" data-action="${contextExpanded ? "close-context" : "view-context"}" aria-expanded="${contextExpanded}">${contextExpanded ? "Hide context" : "View context"}</button>`;
+function entrySection(title: string, records: {title:string; content:string; note?:string}[]) {
+  if (!records.length) return "";
+  const articles = records.map(item => `<article><h3>${escapeHtml(item.title)}</h3>${item.note ? `<small>${escapeHtml(item.note)}</small>` : ""}<div class="prepared-body">${escapeHtml(item.content)}</div></article>`);
+  return `<section class="prepared-group"><h2>${title}</h2>${articles.join("")}</section>`;
 }
-function bindContextButton() {
-  host.querySelectorAll<HTMLButtonElement>('button[data-action="view-context"], button[data-action="close-context"]').forEach(button => button.addEventListener("click", () => {
-    contextExpanded = !contextExpanded;
+
+function detailsButton(name: "context" | "entries" = "context") {
+  return `<button type="button" data-action="${detailsExpanded ? "close" : "view"}-${name}" aria-expanded="${detailsExpanded}">${detailsExpanded ? "Hide" : "View"} ${name}</button>`;
+}
+function bindDetailsButton(name: "context" | "entries" = "context") {
+  host.querySelectorAll<HTMLButtonElement>(`button[data-action="view-${name}"], button[data-action="close-${name}"]`).forEach(button => button.addEventListener("click", () => {
+    detailsExpanded = !detailsExpanded;
     render();
-    host.querySelector<HTMLButtonElement>(`button[data-action="${contextExpanded ? "close-context" : "view-context"}"]`)?.focus();
+    host.querySelector<HTMLButtonElement>(`button[data-action="${detailsExpanded ? "close" : "view"}-${name}"]`)?.focus();
   }));
 }
 
 function renderContextReady(payload: any) {
   const context: ContextResult = payload.result.context;
   host.innerHTML = `<main class="shell prepared-shell">
-    <header class="prepared-header"><div><h1>Context Ready</h1><p>${tokenLabel(context.metrics.contextTokens)} est. tokens</p></div>${contextButton()}</header>
+    <header class="prepared-header"><div><h1>Context Ready</h1><p>${tokenLabel(context.metrics.contextTokens)} est. tokens</p></div>${detailsButton()}</header>
     ${renderRequiredBounds(context)}
-    ${contextExpanded ? renderContextInspector(context) : ""}
+    ${detailsExpanded ? renderContextInspector(context) : ""}
   </main>`;
   bindInstructionActions();
-  bindContextButton();
-}
-
-function renderMemoryCompression(sync: any) {
-  const value = sync?.memoryCompression;
-  if (!value || value.kind === "unavailable") return "";
-  const label = value.kind === "expansion" ? "Canonical expansion" : "Memory compression";
-  const result = value.kind === "unchanged" ? "Unchanged" : `${value.kind === "expansion" ? "+" : ""}${percent(value.ratio)}`;
-  return `<div><span>${label}</span><strong>${result}</strong></div>`;
-}
-
-function renderSyncOutcomes(sync: any) {
-  if (!sync) return "";
-  const outcomes: [number, string, string][] = [
-    [sync.knowledgeCreated ?? sync.created ?? 0, "Added", "+"],
-    [sync.knowledgeConsolidated ?? sync.consolidated ?? 0, "Merged", "~"],
-    [sync.duplicates ?? 0, "Duplicates collapsed", ""],
-    [sync.knowledgeSuperseded ?? sync.superseded ?? 0, "Superseded", ""],
-  ];
-  return outcomes.some(([count]) => count > 0) ? `<p class="sync-outcomes">${outcomes.filter(([count]) => count > 0).map(([count, label, prefix]) => `<span>${prefix}${count} ${label}</span>`).join(" · ")}</p>` : "";
+  bindDetailsButton();
 }
 
 function renderSessionLearned(payload: any) {
   const result = payload.result;
-  const learned = payload.action === "sync" ? null : result.learned;
-  const sync = payload.action === "sync" ? result : learned?.synchronization;
-  const by = learned?.byType ?? {};
-  const raw = learned?.rawSessionTokens ?? sync?.rawSessionTokens ?? 0;
-  const pending = learned?.syncState === "pending-auto-sync";
-  const categories = [
-    ["decision", "Decision", "Decisions"],
-    ["lesson", "Lesson", "Lessons"],
-    ["discovery", "Discovery", "Discoveries"],
-    ["state_change", "Project change", "Project changes"],
-    ["skill_candidate", "Skill candidate", "Skill candidates"],
-    ["global_instruction_candidate", "Instruction candidate", "Instruction candidates"],
-  ].filter(([type]) => (by[type] ?? 0) > 0);
-  host.innerHTML = `<main class="shell lifecycle-shell">
-    <section class="lifecycle-hero learned-hero">${brand("Session Learned", result.review ? `${result.review.total} items` : "session learned", "learned")}
-      <p class="lead compact">What this task taught Prodero.</p>
-    </section>
-    <section class="panel lifecycle-panel">
-      ${learned ? `<section class="learned-summary" aria-label="Learned"><h2>Learned</h2>${categories.length || result.review?.localKnowledge || result.review?.versionedKnowledge ? `<div class="learned-categories">${result.review?.localKnowledge ? `<span><strong>${result.review.localKnowledge}</strong> Local Knowledge</span>` : ""}${result.review?.versionedKnowledge ? `<span><strong>${result.review.versionedKnowledge}</strong> Versioned Knowledge</span>` : ""}${categories.map(([type, singular, plural]) => `<span><strong>${by[type]}</strong> ${by[type] === 1 ? singular : plural}</span>`).join("")}</div>` : `<p class="context-muted">No durable project updates recorded.</p>`}</section>` : ""}
-      <div class="telemetry-grid">
-        <div><span>Session memory</span><strong>${tokenLabel(raw)} <em>est. tokens</em></strong></div>
-        <div><span>Project memory</span><strong>${sync ? `${tokenLabel(sync.canonicalTokensAdded)} <em>est. tokens</em>` : pending ? "Pending sync" : "Unavailable"}</strong></div>
-        ${renderMemoryCompression(sync)}
-      </div>
-      ${renderSyncOutcomes(sync)}
-      ${result.review?.error?`<p class="session-review-warning" role="alert">Session details are unavailable: ${escapeHtml(result.review.error)}</p>`:""}
-      ${message?`<p class="session-review-message" role="status">${escapeHtml(message)}</p>`:""}
-      <div class="auto-sync ${pending ? "pending" : ""}"><b>${pending ? "↻" : "✓"}</b><span>${pending ? "Saving was deferred. Prodero will recover it before the next work session." : "Useful knowledge was saved automatically to Local Knowledge."}</span></div>
-      ${sync?.sessionsProcessed > 1 ? `<p class="context-muted">Project memory and synchronization results cover ${sync.sessionsProcessed} sessions.</p>` : ""}
-      ${sync ? `<details class="memory-details"><summary>Session details</summary><pre class="context-content">${escapeHtml(JSON.stringify({synchronization:sync},null,2))}</pre></details>`:''}
-      <footer><span>Estimated · current contribution only</span><b>prodero</b></footer>
-    </section></main>`;
+  const receipt = sessionCloseReceipt(result);
+  const closed = result.session?.status === "closed";
+  const entries = closed && !result.review?.error ? sessionEntries : undefined;
+  const hasEntries = entries && (entries.knowledge.length > 0 || entries.observations.length > 0);
+  let detail = receipt.detail;
+  if (closed && result.learned?.syncState === "pending-auto-sync") detail += " Prodero will sync before the next work session.";
+  if (entries?.knowledge.length && result.learned?.observations === 0) {
+    const count = entries.knowledge.length;
+    const linked = `${count} project ${count === 1 ? "record" : "records"} linked to this session.`;
+    detail = result.learned.syncState === "synchronized" ? linked : `${detail} ${linked}`;
+  }
+
+  let reader = "";
+  if (hasEntries && detailsExpanded) {
+    const knowledge = entries.knowledge.map(item => ({...item, note:item.status === "active" ? undefined : item.status}));
+    const observations = entries.observations.map(item => ({...item, note:item.type === "skill_candidate" ? "Skill candidate" : item.type === "global_instruction_candidate" ? "Instruction candidate" : undefined}));
+    reader = `<section class="context-inspector" aria-label="Session entries">${entrySection("Project knowledge", knowledge)}${entrySection("Recorded observations", observations)}</section>`;
+  }
+  host.innerHTML = `<main class="shell prepared-shell">
+    <header class="prepared-header"><div><h1>${receipt.label}</h1><p>${escapeHtml(detail)}</p></div>${hasEntries ? detailsButton("entries") : ""}</header>
+    ${result.review?.error ? '<p class="session-review-warning" role="alert">Session details are unavailable.</p>' : ""}
+    ${reader}
+  </main>`;
+  bindDetailsButton("entries");
 }
 
 function renderAttention(payload: any) {
@@ -290,13 +265,13 @@ function renderAttention(payload: any) {
     <section class="lifecycle-hero attention-hero">${brand("Attention", result.context?.policyReadiness?.state==="required-incomplete"?"required context incomplete":result.context?.policyReadiness?.state==="context-needed"?"task context needed":result.uiState?.blocking?"resolve before continuing":"review recommended", "attention")}<p class="lead compact">Prodero found a high-value project-intelligence issue relevant to lifecycle loading.</p></section>
     <section class="panel lifecycle-panel"><div class="attention-list">${items.map((item: any) => `<article><i></i><div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.detail)}</p></div></article>`).join("")}</div>
       ${result.context?renderRequiredBounds(result.context):""}
-      <div class="actions">${result.context ? contextButton() : ""}<button data-action="status" class="primary">View project status <span>↗</span></button></div>
-      ${contextExpanded && result.context ? renderContextInspector(result.context) : ""}
+      <div class="actions">${result.context ? detailsButton() : ""}<button data-action="status" class="primary">View project status <span>↗</span></button></div>
+      ${detailsExpanded && result.context ? renderContextInspector(result.context) : ""}
       <footer><span>${result.uiState?.blocking?(result.context?.policyReadiness?.state==="required-incomplete"?"required context incomplete":result.context?.policyReadiness?.state==="context-needed"?"Resolve task context before continuing":"Resolve required policies before continuing"):"Execution is not blocked"}</span><span>Canonical conflicts remain explicit</span><b>prodero</b></footer>
     </section></main>`;
   host.querySelector<HTMLButtonElement>('button[data-action="status"]')?.addEventListener("click", () => void loadStatus(result.project?.root));
   bindInstructionActions();
-  bindContextButton();
+  bindDetailsButton();
 }
 
 function renderOnboarding(project: NonNullable<StatusPayload["project"]>) {
@@ -734,7 +709,7 @@ function receiveToolResult(result: any) {
   if(appearance)appearance.hidden=textPresentation;
   adoptProjectTheme(payload);
   if(textPresentation) { host.innerHTML=""; return; }
-  if(result?.isError&&!state&&!lifecycle&&!knowledgeView&&!curationView){host.innerHTML=`<main class="shell"><section class="panel"><h1>Prodero unavailable</h1><p role="alert">${escapeHtml(String(payload?.message??payload?.error??'The operation could not be completed.'))}</p></section></main>`;return;}
+  if(result?.isError&&(lifecycle||(!state&&!lifecycle&&!knowledgeView&&!curationView))){lifecycle=null;sessionEntries=undefined;host.innerHTML=`<main class="shell"><section class="panel"><h1>Prodero unavailable</h1><p role="alert">${escapeHtml(String(payload?.message??payload?.error??'The operation could not be completed.'))}</p></section></main>`;return;}
   if(payload?.userInitiatedManagement===true&&['curation','curation-applied'].includes(payload.action)){curationView=payload;legacyMaintenance=null;knowledgeView=null;skillsView=null;lifecycle=null;message='';render();return;}
   curationView=null;
   if(['memory-sync','curation','curation-question','curation-reasoning','curation-applied','curation-review-error','session-review'].includes(payload?.action)) {
@@ -748,10 +723,10 @@ function receiveToolResult(result: any) {
   else if (payload?.uiState?.view === "skills") { knowledgeView=null; skillsView = payload.result; skillDetail = payload.skill ?? null; skillPreview = payload.preview ?? null; focusedSkillUpdated = payload.uiState?.skillUpdated === true; focusedSkillId = payload.uiState?.focusSkillId ?? (payload.action === "skill-review" && payload.skill?.status === "active" ? payload.skill.id : null); skillFormOpen = false; lifecycle = null; message = ""; }
   else if (payload?.action === "instruction-optimize") {instructionReview={...payload.result,items:[]};instructionOptimization=payload.result;knowledgeView=null;message="";}
   else if (payload?.action === "instruction-review") {instructionReview=payload.result;instructionOptimization=null;knowledgeView=null;message="";}
-  else if (payload?.action === "prepare" || payload?.action === "session-close") { knowledgeView=null; skillsView=null; pluginsView=null; lifecycle = payload; instructionReview=null;instructionOptimization=null;instructionReturn=false; contextExpanded = false; message=""; }
+  else if (payload?.action === "prepare" || payload?.action === "session-close") { knowledgeView=null; skillsView=null; pluginsView=null; lifecycle = payload; sessionEntries = result._meta?.sessionLearning; instructionReview=null;instructionOptimization=null;instructionReturn=false; detailsExpanded = false; message=""; }
   else if (payload?.product === "Prodero") {
     sharingSelection=false;sharingIds.clear();knowledgeStale=false;
-    state = payload as StatusPayload; knowledgeView = null; skillsView = null; lifecycle = null; contextExpanded = false;
+    state = payload as StatusPayload; knowledgeView = null; skillsView = null; lifecycle = null; detailsExpanded = false;
   }
   else if (payload?.status?.product === "Prodero") { state = payload.status as StatusPayload; lifecycle = null; }
   render();

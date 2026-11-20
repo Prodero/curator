@@ -139,7 +139,7 @@ test('MCP coordinates UI cards without exposing a new App; text and support call
   ui.render(prepared);assert.equal(adopted.at(-1).id,prepared.presentation.card.id);assert.match(adopted.at(-1).title,/Context Ready/);
   assert.equal((await state(oldId)).superseded,true);
   const closed=await call('prodero_session_close',{...group,sessionId:prepared.result.session.id});await state(closed.presentation.card.id,true);
-  ui.render(closed);assert.equal(adopted.at(-1).id,closed.presentation.card.id);assert.match(adopted.at(-1).title,/Session Learned/);
+  ui.render(closed);assert.equal(adopted.at(-1).id,closed.presentation.card.id);assert.match(adopted.at(-1).title,/Session closed/);
   assert.equal((await state(prepared.presentation.card.id)).superseded,true);
   await state(oldId,true);assert.equal((await state(closed.presentation.card.id)).superseded,false);
   const legacy=await call('prodero_prepare',{task:'Exact session fallback'});await state(legacy.presentation.card.id,true);

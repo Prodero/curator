@@ -26,9 +26,24 @@ test('explicit deferred close stays compact, review exposes exact pending observ
  assert.equal(r.learned.observations,1);assert.equal(r.review.total,1);assert.equal(r.learned.syncState,'pending-auto-sync');
  const view=await reviewSessionKnowledge(f.root,f.sessionId);assert.equal(view.editable,true);assert.equal(view.items[0].content,'Portal sending is disabled.');
  const ui=await knowledgeUi(req=>f.call(req.name,req.arguments));ui.render(f.close);
- assert.doesNotMatch(ui.html,/Review knowledge|data-session-action/);assert.match(ui.html,/Saving was deferred/);assert.doesNotMatch(ui.html,/Portal sending is disabled/);
+ assert.doesNotMatch(ui.html,/Review knowledge|data-session-action/);assert.match(ui.html,/Saving deferred/);assert.doesNotMatch(ui.html,/Portal sending is disabled/);
  const next=await f.call(T.prepare,{task:'portal'});assert.equal(next.structuredContent.result.automaticSync.sessions,1);
  assert.equal((await listKnowledge(f.root)).length,1);
+});
+test('graphical close carries deduplicated entries from this session in App-only metadata', async t => {
+ const {call,sessionId,close} = await fixture(t, [
+  {type:'lesson',title:'Portal rule',content:'Preserve the original receipt.'},
+  {type:'lesson',title:'Portal rule',content:'Preserve the original receipt.'},
+ ]);
+ assert.deepEqual(close._meta.sessionLearning.observations.map(o=>o.content),Array(2).fill('Preserve the original receipt.'));
+ assert.deepEqual(close._meta.sessionLearning.knowledge,[]);
+ const saved = await call(T.sessionClose,{sessionId});
+ assert.equal(saved.structuredContent.result.learned.observations,2);
+ assert.deepEqual(saved._meta.sessionLearning.knowledge,[{title:'Portal rule',content:'Preserve the original receipt.',status:'active'}]);
+ assert.deepEqual(saved._meta.sessionLearning.observations,[]);
+ assert.ok(!JSON.stringify([saved.structuredContent,saved.content]).includes('"sessionLearning"'));
+ const text = await call(T.text,{tool:T.sessionClose,arguments:{sessionId}});
+ assert.equal(text._meta?.sessionLearning,undefined);
 });
 test('explicit technical correction persists through later automatic consolidation',async t=>{
  const f=await fixture(t);
@@ -136,7 +151,9 @@ test('remember artifacts belong to the active session without copying observatio
  assert.deepEqual(view.knowledge.map(i=>i.id).sort(),ids.sort());
  assert.equal((await listKnowledge(f.root)).length,12);
  const ui=await knowledgeUi(req=>f.call(req.name,req.arguments));ui.render(close);
- assert.match(ui.html,/12<\/strong> Local Knowledge/);
+ assert.match(ui.html,/View entries/);
+ assert.equal(close._meta.sessionLearning.knowledge.length,12);
+ assert.equal(close._meta.sessionLearning.observations[0].content,'Imported twelve consolidated topic records through prodero_remember.');
  assert.doesNotMatch(ui.html,/data-session-action|Review knowledge/);
  assert.ok(view.knowledge.some(item=>item.title==='Migration topic 11'));assert.equal(view.items[0].type,'state_change');
  await fs.rm(path.join(f.root,'.prodero/.cache'),{recursive:true,force:true});

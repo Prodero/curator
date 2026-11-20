@@ -469,7 +469,8 @@ export async function recordProjectSession(start: string | undefined, sessionId:
   return recordSessionObservations(root, sessionId, entries);
 }
 
-export async function closeProjectSession(start: string | undefined, sessionId: string, finalEntries: SessionObservationInput[] = [], sync = true, _provider?: IntelligenceProvider) {
+export async function closeProjectSession(start: string | undefined, sessionId: string, finalEntries: SessionObservationInput[] = [], sync = true, _provider?: IntelligenceProvider,
+  onReviewed?: (review: Awaited<ReturnType<typeof reviewSessionKnowledge>>) => void) {
   const root = await findProjectRoot(start);
   if (!(await readConfig(root))) throw new Error("Prodero is not initialized for this project.");
   await requireCurrentProject(root);
@@ -489,6 +490,7 @@ export async function closeProjectSession(start: string | undefined, sessionId: 
     const inspected = await reviewSessionKnowledge(root, sessionId);
     if (inspected.consolidated) learned.syncState = "synchronized";
     review = {root,sessionId,...inspected.summary,consolidated:inspected.consolidated};
+    onReviewed?.(inspected);
   } catch (error) {
     review = {root,sessionId,total:learned.observations,needsReview:1,automatic:0,consolidated:Boolean(synchronization),error:publicDiagnostic(error)};
   }

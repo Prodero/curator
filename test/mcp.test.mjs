@@ -21,10 +21,10 @@ test("View context is a local disclosure action and never calls context resoluti
   const checkout = fileURLToPath(new URL("..", import.meta.url));
   const source = await fs.readFile(path.join(checkout, "src", "ui", "main.ts"), "utf8");
   const start = source.indexOf("function renderContextInspector");
-  const end = source.indexOf("function renderMemoryCompression");
+  const end = source.indexOf("function renderSessionLearned");
   const contextUi = source.slice(start, end);
   assert.match(contextUi, /preparedContextSnapshot\(context\)/);
-  assert.match(contextUi, /contextExpanded = !contextExpanded/);
+  assert.match(contextUi, /detailsExpanded = !detailsExpanded/);
   assert.doesNotMatch(contextUi, /callServerTool|PRODERO_TOOLS\.context|resolveProjectContext/);
 });
 
@@ -183,12 +183,11 @@ test("MCP registers Prodero tools, status, and the App resource", async () => {
     for (const toolName of [PRODERO_TOOLS.open, PRODERO_TOOLS.status, PRODERO_TOOLS.statusDetails, PRODERO_TOOLS.initialize, PRODERO_TOOLS.sync, PRODERO_TOOLS.checkUpdate, PRODERO_TOOLS.update]) assert.match(resource.contents[0].text, new RegExp(toolName));
     assert.doesNotMatch(resource.contents[0].text, /Record Decision|Close Session/);
     assert.match(resource.contents[0].text, /Context Ready/);
-    assert.match(resource.contents[0].text, /View context/);
     assert.match(resource.contents[0].text, /Prepared context/);
     assert.match(resource.contents[0].text, /Relevant knowledge/);
     assert.doesNotMatch(resource.contents[0].text, /Inspect matches|Applicability details/);
     assert.match(resource.contents[0].text, /prepared context for this session is unavailable/);
-    assert.match(resource.contents[0].text, /Session Learned/);
+    assert.match(resource.contents[0].text, /Session entries/);
     assert.match(resource.contents[0].text, /Attention/);
     assert.match(resource.contents[0].text, /Memory maintenance is handled during work/);
     assert.doesNotMatch(resource.contents[0].text, /Preparing project intelligence/);

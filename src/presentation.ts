@@ -2,7 +2,7 @@ import type { KnowledgeTableRow } from './knowledge-table.js';
 import { renderProductText, entryKey, type TextScene } from './text-layout.js';
 import { renderChatText } from './chat-text.js';
 import { conversationView, sessionCloseReceipt, PRESENTATION_REPLY, LIFECYCLE_PRESENTATION_REPLY, type ConversationView, isLegacyMaintenanceAction, QUIET_MAINTENANCE_NOTICE, legacyMaintenanceAttention, maintenanceAttention } from './conversation-presentation.js';
-export { PRESENTATION_REPLY, LIFECYCLE_PRESENTATION_REPLY } from './conversation-presentation.js';
+export { sessionCloseReceipt, PRESENTATION_REPLY, LIFECYCLE_PRESENTATION_REPLY } from './conversation-presentation.js';
 export { renderReviewProjection } from './core/curation-review-presentation.js';
 import {applicabilityLabel} from "./core/applicability-label.js";
 import { memoryOpenPresentation, MEMORY_COPY } from './memory-presentation.js';

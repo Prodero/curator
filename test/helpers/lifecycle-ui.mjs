@@ -46,7 +46,7 @@ export async function lifecycleUi({ callServerTool, requestAnimationFrame, setTi
     async key(key, extra={}) { await document.onkeydown?.({key,preventDefault(){},...extra}); return host.innerHTML; },
     get html() { return host.innerHTML; },
     get renders() { return [...renders]; },
-    render(payload) { app.ontoolresult({ structuredContent: payload }); return host.innerHTML; },
+    render(payload) { app.ontoolresult(payload.structuredContent || payload.isError ? payload : { structuredContent: payload }); return host.innerHTML; },
     async clickAsync(action) { if (!buttons.has(action)) throw new Error(`Missing action: ${action}`); await buttons.get(action)(); return host.innerHTML; },
     click(action) { if (!buttons.has(action)) throw new Error(`Missing action: ${action}`); buttons.get(action)(); return host.innerHTML; },
   };

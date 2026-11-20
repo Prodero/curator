@@ -24,7 +24,7 @@ import { installPresentationTrace } from "./presentation-trace.js";
 import { installDiagnosticBoundary } from "./diagnostic-boundary.js";
 import { randomUUID } from "node:crypto";
 import { reviewOmittedInstructions, previewInstructionOptimization, applyInstructionOptimization, type InstructionSelection } from "./core/instruction-review.js";
-import { reviewSessionKnowledge, mutateSessionKnowledge, sessionReviewMutationSchema } from "./core/session-review.js";
+import { reviewSessionKnowledge, sessionLearningEntries, mutateSessionKnowledge, sessionReviewMutationSchema } from "./core/session-review.js";
 import { installWorkspaceBoundary, type LocalStdioContext } from "./mcp-workspace.js";
 import { knowledgeView, mutateKnowledge, knowledgeQuerySchema, knowledgeMutationSchema } from "./core/knowledge-management.js";
 import { mcpSamplingProvider } from "./providers/mcp-sampling.js";
@@ -625,10 +625,15 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
       inputSchema: { projectRoot: projectRootSchema, sessionId: z.string(), finalEntries: z.array(observationSchema).max(100).optional(), sync: z.boolean().optional().describe("Defaults to true. Set false only to defer synchronization for legacy workflows; prepare recovers it.") },
       _meta: { ui: { resourceUri: PRODERO_LIFECYCLE_RESOURCE_URI } },
     },
-    async ({ projectRoot, sessionId, finalEntries, sync }) => {
-      const result = await closeProjectSession(await workspaceRoot( projectRoot), sessionId, finalEntries ?? [], sync ?? true);
-      const receipt=sessionCloseReceipt(result);
-      return text({ ok: true, action: "session-close", result }, `${receipt.label} · ${receipt.detail}`);
+    async ({ projectRoot, sessionId, finalEntries, sync }, _extra, presentation) => {
+      let entries: ReturnType<typeof sessionLearningEntries> | undefined;
+      const result = await closeProjectSession(await workspaceRoot(projectRoot), sessionId, finalEntries ?? [], sync ?? true, undefined,
+        presentation?.resolved === "ui" ? review => { entries = sessionLearningEntries(review); } : undefined);
+      const receipt = sessionCloseReceipt(result);
+      return {
+        ...text({ok:true, action:"session-close", result}, `${receipt.label} · ${receipt.detail}`),
+        ...(entries ? {_meta: {sessionLearning: entries}} : {}),
+      };
     },
   );
 

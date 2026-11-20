@@ -64,12 +64,12 @@ test('legacy error and pending recovery surfaces remain honest and non-actionabl
 });
 
 test('session saved receipt has no review queue, while saved failures and deferred synchronization remain visible',async()=>{
-  const ui=await lifecycleUi(),payload={action:'session-close',result:{session:{id:'sess_quiet'},review:{total:2,needsReview:2},learned:{byType:{discovery:2},observations:2,rawSessionTokens:100,syncState:'synchronized',synchronization:{sessionsProcessed:1,canonicalTokensAdded:80,conflicts:2,intelligence:{audit:{triggered:true,status:'attention'}}}}}};
+  const ui=await lifecycleUi(),payload={action:'session-close',result:{session:{id:'sess_quiet',status:'closed'},review:{total:2,needsReview:2},learned:{byType:{discovery:2},observations:2,rawSessionTokens:100,syncState:'synchronized',synchronization:{sessionsProcessed:1,canonicalTokensAdded:80,conflicts:2,intelligence:{audit:{triggered:true,status:'attention'}}}}}};
   const before=JSON.stringify(payload),html=ui.render(payload);
   assert.doesNotMatch(html,moderator);assert.doesNotMatch(primary(html),/Needs review|Review affected knowledge|Conflicts|Audit/);
-  assert.match(html,/Session details/);assert.match(html,/&quot;conflicts&quot;: 2/);assert.equal(JSON.stringify(payload),before);
+  assert.match(html,/Saved 2 observations/);assert.doesNotMatch(html,/Session details|conflicts|checkpoint/i);assert.equal(JSON.stringify(payload),before);
   payload.result.review.error='Stored review metadata is unreadable.';
-  assert.match(primary(ui.render(payload)),/Stored review metadata is unreadable/);
+  assert.match(primary(ui.render(payload)),/Session details are unavailable/);
   payload.result.learned.syncState='pending-auto-sync';payload.result.learned.synchronization=null;
-  assert.match(primary(ui.render(payload)),/Saving was deferred/);
+  assert.match(primary(ui.render(payload)),/Saving deferred/);
 });

@@ -20,7 +20,7 @@ test('base-HTML Auto preserves Open/Prepare/Close graphical responses and exact 
  await call('prodero_initialize');const config=await fs.readFile(path.join(root,'.prodero/config.json'));
  const open=await call('prodero_open');assert.equal(open.structuredContent.presentation.requested,'auto');assert.equal(open.structuredContent.presentation.resolved,'ui');
  const ready=await call('prodero_prepare',{task:'Inspect generic base HTML lifecycle'});assert.equal(ready.structuredContent.presentation.resolved,'ui');assert.ok(ready.structuredContent.presentation.card);assert.match((await lifecycleUi()).render(ready.structuredContent),/Context Ready/);
- const closed=await call('prodero_session_close',{sessionId:ready.structuredContent.result.session.id});assert.equal(closed.structuredContent.presentation.resolved,'ui');assert.equal(closed.structuredContent.result.session.status,'closed');assert.match((await lifecycleUi()).render(closed.structuredContent),/Session Learned/);
+ const closed=await call('prodero_session_close',{sessionId:ready.structuredContent.result.session.id});assert.equal(closed.structuredContent.presentation.resolved,'ui');assert.equal(closed.structuredContent.result.session.status,'closed');assert.match((await lifecycleUi()).render(closed.structuredContent),/Session closed/);
  assert.deepEqual(await fs.readFile(path.join(root,'.prodero/config.json')),config);
  const tools=(await client.listTools()).tools;assert.equal(tools.find(t=>t.name==='prodero_prepare')._meta.ui.resourceUri,'ui://prodero/lifecycle.html');
  const text=await call('prodero_text',{tool:'prodero_open'});assert.equal(text.structuredContent.presentation.resolved,'text');assert.equal(tools.find(t=>t.name==='prodero_text')._meta,undefined);

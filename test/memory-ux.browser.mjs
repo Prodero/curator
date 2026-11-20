@@ -101,3 +101,31 @@ test('available update indicator requests terminal instructions once without hos
  const calls=await page.evaluate(()=>window.__calls);assert.equal(calls.length,1);assert.equal(calls[0].name,'prodero_update');assert.equal(calls[0].arguments.projectRoot,payload.project.root);assert.equal(await page.evaluate(()=>window.__messages.length),0);
  assert.match(await page.locator('[data-action="update"]').innerText(),/Update available: 0.2.0/);assert.doesNotMatch(await page.locator('main').innerText(),/Installed successfully|Update request completed|Installing/);
 });
+
+test('session entries open locally and retain keyboard focus on narrow and wide cards', async t => {
+ const context = await browser.newContext();
+ t.after(() => context.close());
+ const page = await context.newPage();
+ const response = {structuredContent:{action:'session-close',result:{
+   session:{status:'closed'},learned:{observations:1,syncState:'synchronized'},
+ }},_meta:{sessionLearning:{knowledge:[{title:'Keep the original receipt',content:'The order keeps its original receipt.\nRead the <stored> reference.',status:'active'}],observations:[]}}};
+ for (const width of [390,820]) {
+  await page.setViewportSize({width,height:720});
+  await page.goto(origin);
+  await page.waitForFunction(()=>window.__app);
+  await page.evaluate(result=>window.__app.ontoolresult(result),response);
+  const main = page.locator('main');
+  assert.match(await main.innerText(),/Session closed\s+Saved 1 observation/);
+  const button = main.getByRole('button',{name:'View entries',expanded:false});
+  await button.focus();
+  await button.press('Enter');
+  const reader = main.getByRole('region',{name:'Session entries'});
+  assert.equal(await reader.locator('.prepared-body').innerText(),response._meta.sessionLearning.knowledge[0].content);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const hide = main.getByRole('button',{name:'Hide entries',expanded:true});
+  assert.ok(await hide.evaluate(button=>document.activeElement===button));
+  await hide.press('Space');
+  assert.equal(await reader.count(),0);
+  assert.equal(await page.evaluate(()=>window.__calls.length+window.__messages.length),0);
+ }
+});
