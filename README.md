@@ -95,7 +95,7 @@ Just describe your task in Codex or Claude Code. Curator automatically brings in
 
 As Codex or Claude Code closes a session through Curator’s workflow, recorded outcomes automatically become Local Knowledge. Curator can bring those lessons into later tasks when they are relevant. You can inspect and edit saved knowledge at any time.
 
-![Session Learned: useful outcomes saved for future sessions](docs/images/prodero-session-learned-cropped.png)
+![Closed session with its saved project knowledge expanded](docs/images/prodero-session-learned-cropped.png)
 
 Curator relies on Codex or Claude Code following its runtime instructions to prepare tasks, record useful outcomes and close sessions. It does not watch every conversation or guarantee that every detail will be remembered.
 
