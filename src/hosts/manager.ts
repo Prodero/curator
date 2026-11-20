@@ -18,6 +18,15 @@ export type Receipt=z.infer<typeof receiptSchema>;
 export interface MachineOptions {home?:string;env?:NodeJS.ProcessEnv;entryPoint?:string}
 export interface HostStatus {id:string;name:string;support:string;detected:boolean;mcpConfigured:boolean|null;launcherInstalled:boolean|null;state:string;message:string;runtimeMode?:'package'|'dev'}
 const stable=(v:unknown):string=>JSON.stringify(v,(_k,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):value);
+// The stored PATH belongs to the installed host, not to the shell running status.
+// Keep the exact ownership comparison below; only ambient PATH differences are
+// ignored here, after validating the stored package and pinned Node executable.
+async function currentEntryMatches(actual:Entry,desired:Entry):Promise<boolean>{
+ const comparable={...actual,env:{...actual.env,PATH:desired.env?.PATH}};
+ if(stable(comparable)!==stable(desired))return false;
+ try{await verifyPublicEntry(actual);return true;}
+ catch(error){if(error instanceof IntegrationError)return false;throw error;}
+}
 const errorStatus=(base:HostStatus,e:unknown):HostStatus=>({...base,mcpConfigured:null,launcherInstalled:null,state:e instanceof IntegrationError?e.code==='HOST_CONFLICT'?'conflicted':e.code==='HOST_RECOVERY_REQUIRED'?'recovery-required':'unsupported-configuration':'unsupported-configuration',message:e instanceof IntegrationError?e.message:'HOST_CONFIGURATION_ERROR: Cannot safely read or update host settings. Check file access and restore valid configuration; no configuration contents are shown.'});
 export function environment(options:MachineOptions){
  const env=options.env??process.env,home=options.home??env.HOME??os.homedir();
@@ -68,7 +77,7 @@ export async function inspect(host:HostAdapter,options:ReturnType<typeof environ
  }
  base.runtimeMode=receipt?.format===2?receipt.runtime.mode:receipt?'package':undefined;
  const desired=receipt?.format===2&&receipt.runtime.mode==='dev'?{...expectedEntry(host,entryPoint,env),args:receipt.runtime.devEntry!.args[0]==='mcp'?receipt.runtime.devEntry!.args:['mcp','--dev']}:expectedEntry(host,entryPoint,env);
- base.state=receipt?(current!==undefined&&owned&&stable(current)===stable(desired)&&owned.text===LAUNCHER?'installed':'outdated'):detected?'not-configured':'not-detected';
+ base.state=receipt?(current!==undefined&&owned&&await currentEntryMatches(receipt.entry,desired)&&owned.text===LAUNCHER?'installed':'outdated'):detected?'not-configured':'not-detected';
  base.message=base.state==='installed'?'MCP configured; launcher installed. Restart the host after package updates.':base.state==='outdated'?'Managed integration is missing or outdated. Run prodero install to update it.':detected?'Agent detected; Prodero not configured.':'Agent not detected.';
  return {base,receipt,receiptPath,saved,dir,config,text,launcher,launcherPath,desired};
 }

@@ -113,3 +113,62 @@ test('owned Codex uninstall preserves a later launcher in the inactive global fi
  await f.run('install','codex');await fs.writeFile(path.join(dir,'AGENTS.md'),LAUNCHER+'\n');assert.equal(row(await f.run('status'),'codex').state,'conflicted');
  assert.equal((await f.run('uninstall','codex')).ok,true);assert.equal(await fs.readFile(path.join(dir,'AGENTS.md'),'utf8'),LAUNCHER+'\n');assert.equal(await fs.readFile(path.join(dir,'AGENTS.override.md'),'utf8'),'Custom override.\n');
 });
+
+for (const host of ['codex', 'claude']) test(host + ' status ignores ambient PATH drift and reinstall remains byte-identical', async t => {
+ const f = await fixture(t, [host]);
+ await f.run('install', host);
+ const before = await tree(f.home);
+ for (const PATH of ['', '/usr/bin:/bin', [path.join(f.home, 'new-bin'), f.bin, '/usr/bin', f.bin].join(path.delimiter)]) {
+  const options = {...f.options, env: {...f.options.env, PATH}};
+  assert.equal(row(await machineIntegrations('status', host, options), host).state, 'installed');
+  assert.deepEqual(await tree(f.home), before, 'status must not write');
+  assert.equal(row(await machineIntegrations('install', host, options), host).state, 'installed');
+  assert.deepEqual(await tree(f.home), before, 'ambient PATH drift must not rewrite managed settings');
+ }
+});
+
+for (const host of ['codex', 'claude']) test(host + ' saved PATH edits remain a conflict despite ambient PATH tolerance', async t => {
+ const f = await fixture(t, [host]);
+ await f.run('install', host);
+ const {adapters} = await import('../dist/hosts/adapters.js');
+ const adapter = (await adapters(f.home, f.options.env, host))[0];
+ const text = await fs.readFile(adapter.config, 'utf8'), entry = adapter.entry(text);
+ entry.env.PATH += path.delimiter + path.join(f.home, 'custom-bin');
+ await fs.writeFile(adapter.config, adapter.edit(text, entry));
+ const before = await tree(f.home);
+ assert.equal(row(await f.run('status'), host).state, 'conflicted');
+ assert.deepEqual(await tree(f.home), before);
+});
+
+for (const host of ['codex', 'claude']) test(host + ' missing saved runtime is outdated even when registration matches', async t => {
+ const f = await fixture(t, [host]);
+ await f.run('install', host);
+ await fs.rm(path.join(f.home, 'package/bin/prodero'));
+ const before = await tree(f.home);
+ assert.equal(row(await f.run('status'), host).state, 'outdated');
+ assert.deepEqual(await tree(f.home), before);
+});
+
+for (const host of ['codex', 'claude']) test(host + ' validates saved Node aliases without hiding a missing pinned Node', async t => {
+ const f = await fixture(t, [host]);
+ await f.run('install', host);
+ const {adapters, block, MCP_START, MCP_END} = await import('../dist/hosts/adapters.js');
+ const adapter = (await adapters(f.home, f.options.env, host))[0];
+ const receiptPath = path.join(f.home, '.local/state/prodero/host-integrations', host, 'receipt.json');
+ const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'));
+ const bin = path.join(f.home, 'pinned-node-bin');
+ await fs.mkdir(bin);
+ await fs.symlink(process.execPath, path.join(bin, 'node'));
+ receipt.entry.env.PATH = [bin, ...receipt.entry.env.PATH.split(path.delimiter).slice(1)].join(path.delimiter);
+ receipt.installedConfig = adapter.edit(await fs.readFile(adapter.config, 'utf8'), receipt.entry);
+ receipt.mcpBlock = host === 'codex' ? block(receipt.installedConfig, MCP_START, MCP_END).text : null;
+ await fs.writeFile(adapter.config, receipt.installedConfig);
+ await fs.writeFile(receiptPath, JSON.stringify(receipt));
+ const before = await tree(f.home);
+ assert.equal(row(await f.run('status'), host).state, 'installed', 'same Node via an alias is healthy');
+ assert.deepEqual(await tree(f.home), before);
+ await fs.rm(path.join(bin, 'node'));
+ const broken = await tree(f.home);
+ assert.equal(row(await f.run('status'), host).state, 'outdated', 'a missing pinned Node must not be ignored');
+ assert.deepEqual(await tree(f.home), broken);
+});

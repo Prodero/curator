@@ -277,3 +277,18 @@ for (const host of ['codex', 'claude']) {
     assert.equal((await f.status(host)).hosts[0].runtimeMode, 'package');
   });
 }
+
+for (const host of ['codex', 'claude']) test(`${host}: format-2 package/dev status is independent of ambient PATH`, async t => {
+ const f = await fixture(t);
+ await f.install(host);
+ for (const mode of ['dev', 'package']) {
+  await switchRuntime(host, mode, {...f.options, checkout: f.checkout});
+  const before = await snapshot(f.home);
+  const options = {...f.options, env: {...f.options.env, PATH: '/usr/bin:/bin'}};
+  const result = (await machineIntegrations('status', host, options)).hosts[0];
+  assert.equal(result.state, 'installed');
+  assert.equal(result.runtimeMode, mode);
+  assert.equal((await machineIntegrations('install', host, options)).hosts[0].state, 'installed');
+  assert.deepEqual(await snapshot(f.home), before);
+ }
+});
