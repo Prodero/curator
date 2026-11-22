@@ -34,7 +34,7 @@ If MCP is unavailable use the Prodero CLI. Only as the last file fallback, start
 
 ## Presentation and replies
 
-Show settings via prodero_config_get and change requested preferences with prodero_config_set using returned setting IDs/schema. Mode/theme are ignored checkout-local overrides; context budget is shared. Legacy project presentation defaults are fallback. reset:true without value removes only the requested local presentation override. Never store settings as knowledge.
+Show settings via prodero_config_get and change requested preferences with prodero_config_set using returned setting IDs/schema. Desktop graphics and theme are checkout-local overrides; context budget is shared. Legacy project presentation defaults are fallback. reset:true without value removes only the requested local presentation override. Never store settings as knowledge.
 
 ${PRESENTATION_ROUTING}
 
@@ -50,7 +50,7 @@ Normal session learning and conversational remember operations produce Local Kno
 
 ${SKILL_EXECUTION_ROUTING} These are repository procedures, not host/global skills. An explicit request to create/save a skill uses prodero_skill_create: active Versioned immediately, without another approval. Inferred skill_candidate observations stay Local pending review; candidate/dismissed skills are not executable context. Promote/dismiss only on user intent through the exact preview/review workflow.
 
-Preview with prodero_skill_preview; honor effective presentation and the returned approval surface. Text mode or inability to render the App requires the complete text preview and explicit chat approval. Otherwise review uses Add Skill/Edit/Dismiss in the attached App. Never click approval for the human; edited drafts retain their exact preview/target revisions.
+Preview with prodero_skill_preview; honor effective presentation and the returned approval surface. Always show the complete text preview and require explicit approval. On desktop the user can also review using Add Skill/Edit/Dismiss in the card. Never click approval for the human; edited drafts retain their exact preview/target revisions.
 
 On explicit requests to organize memory, use prodero_curation with fresh:true for a current read-only preview; old review approvals are never inherited. Protected curation Apply remains graphical and exactly reviewed; do not bypass it through text. For explicit Local-to-Versioned sharing, list/select exact records, call prodero_promotion_preview with their IDs, show its full proposal, then apply only the exact human-approved preview. Keep these named capabilities discoverable on explicit Open; never start them from routine lifecycle. Ordinary maintenance is not a user moderation workflow: do not ask about optimization areas, pending review counts, deferred housekeeping or active sessions. Keep provenance/history/errors available through explicit technical requests. Saved candidates and legacy questions remain persisted without fabricated answers, acceptance or dismissal. Legacy low-level curation calls retain original exact-preview, source revision, locality and approval checks. Link removal, Versioned edits and promotion do not gain new authorization. Show complete wording for an explicitly requested approval action; preserve unresolved originals. Never turn observations into instructions or silently rewrite user rules.
 `;

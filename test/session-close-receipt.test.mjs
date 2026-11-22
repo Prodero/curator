@@ -12,7 +12,7 @@ import {readSession} from '../dist/core/sessions.js';
 
 const apps={extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}};
 async function fixture(t,capabilities={}){
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-close-receipt-')),server=createServer({projectRoot:root}),client=new Client({name:'close-receipt-fixture',version:'1'},{capabilities}),[a,b]=InMemoryTransport.createLinkedPair();
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-close-receipt-')),server=createServer({projectRoot:root}),client=new Client({name:capabilities===apps?'codex-desktop':'close-receipt-fixture',version:'1'},{capabilities}),[a,b]=InMemoryTransport.createLinkedPair();
  await server.connect(b);await client.connect(a);
  t.after(async()=>{await client.close();await server.close();await fs.rm(root,{recursive:true,force:true});});
  const call=async(name,args={})=>{const r=await client.callTool({name,arguments:args});assert.notEqual(r.isError,true,JSON.stringify(r));return r;};
@@ -57,8 +57,8 @@ test('deferred synchronization states closure explicitly without claiming a comp
 test('visible-App and invisible-App routes retain the same explicit receipt without re-running Close',async t=>{
  const f=await fixture(t,apps),closed=await f.call('prodero_session_close',{sessionId:f.sessionId,presentationGroup:'close_receipt_fixture'});
  assert.equal(closed.structuredContent.presentation.resolved,'ui');assert.equal(closed.structuredContent.presentation.text,`${f.header}\n\n**Session closed** · No observations recorded.`);
- assert.ok(closed.content.some(c=>c.annotations?.audience?.includes('assistant')&&c.text.includes(closed.structuredContent.presentation.text)));
- assert.match(closed.structuredContent.presentation.operational.instructions,/do not duplicate a visible App/);
+ assert.equal(closed.content[0].text,closed.structuredContent.presentation.text);
+ assert.match(closed.structuredContent.presentation.operational.instructions,/including results with graphical cards/);
  assert.equal(closed.structuredContent.presentation.operational.closeReceipt.label,'Session closed');
 });
 

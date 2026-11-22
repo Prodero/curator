@@ -8,7 +8,7 @@ export function publicEntry(host: 'codex' | 'claude', cli: string, env: NodeJS.P
   const command = path.resolve(path.dirname(cli), '../bin/prodero');
   const paths = [path.dirname(process.execPath), ...(env.PATH ?? '').split(path.delimiter), '/usr/bin', '/bin'];
   const PATH = [...new Set(paths.filter(p => path.isAbsolute(p)))].join(path.delimiter);
-  return { ...(host === 'claude' ? {type: 'stdio'} : {}), command, args: ['mcp'], env: {PATH} };
+  return { ...(host === 'claude' ? {type: 'stdio'} : {env_vars:['CODEX_INTERNAL_ORIGINATOR_OVERRIDE']}), command, args: ['mcp'], env: {PATH} };
 }
 export async function verifyPublicEntry(entry: Entry): Promise<string> {
   if (!path.isAbsolute(entry.command) || path.basename(entry.command) !== 'prodero') fail('HOST_RUNTIME_MISSING', 'Expected an absolute public Prodero executable.');

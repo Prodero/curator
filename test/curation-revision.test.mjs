@@ -142,7 +142,7 @@ test('true legacy v1 snapshot uses legacy selection and remains replayable',asyn
 
 test('App transport exposes structured missing closure and cannot accept supplied dependencies or outputs',async t=>{
  const a=safe('a');a.relations=[{type:'depends_on',target:'b'}];const root=await fixture(t,[a,safe('b')]),r=await select(root,await createCurationReview(root));
- const server=createServer({projectRoot:root}),client=new Client({name:'revision-app',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}),[x,y]=InMemoryTransport.createLinkedPair();await server.connect(y);await client.connect(x);t.after(async()=>{await client.close();await server.close();});
+ const server=createServer({projectRoot:root}),client=new Client({title:'Codex Desktop', name:'revision-app',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}),[x,y]=InMemoryTransport.createLinkedPair();await server.connect(y);await client.connect(x);t.after(async()=>{await client.close();await server.close();});
  const result=await client.callTool({name:PRODERO_TOOLS.curationApply,arguments:request(r,['a'])});assert.equal(result.structuredContent.code,'dependency_blocked');assert.equal(result.structuredContent.details.problems[0].reason,'requires');
  for(const injected of [{dependencies:[]},{outputs:[]},{approved:true}])assert.equal((await client.callTool({name:PRODERO_TOOLS.curationApply,arguments:{...request(r),...injected}})).isError,true);
 });

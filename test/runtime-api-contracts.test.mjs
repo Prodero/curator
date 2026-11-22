@@ -22,7 +22,7 @@ async function fixture(t, capabilities = {}) {
   const root = await fs.mkdtemp('/tmp/prodero-runtime-contracts-');
   await fs.mkdir(path.join(root,'.git')); await initializeProject(root);
   const server = createServer({projectRoot:root});
-  const client = new Client({name:'runtime-contract-test',version:'1'}, {capabilities});
+  const client = new Client({name:capabilities===apps?'codex-desktop':'cli',version:'1'}, {capabilities});
   const [a,b] = InMemoryTransport.createLinkedPair(); await server.connect(b); await client.connect(a);
   t.after(async () => { await client.close(); await server.close(); await fs.rm(root,{recursive:true,force:true}); });
   const call = (name,args={}) => client.callTool({name,arguments:{projectRoot:root,...args}});
@@ -32,7 +32,7 @@ async function fixture(t, capabilities = {}) {
 async function candidate(root) { return (await createSkillCandidate(root,skillInput,{sessionId:'sess_fixture',derivedFrom:'sess_fixture#obs_queue',proposedReason:'Repeated synthetic queue checks.'})).skill; }
 async function modes(root,shared,local) {
   const config = await readConfig(root); config.presentation = {...config.presentation,mode:shared}; await writeConfig(root,config);
-  if (local) await setProjectSetting(root,'presentation.mode',local);
+  if (local) await setProjectSetting(root,'presentation.graphics',local!=='text',{desktop:true});
 }
 function ok(result) { assert.ok(!result.isError,JSON.stringify(result)); return result.structuredContent; }
 function complete(result) { assert.ok(result.content[0].text.includes(skillInput.content)); assert.equal(result.structuredContent.presentation.text,result.content[0].text); }
@@ -49,11 +49,11 @@ test('Skill Preview uses effective local text over shared UI, preserves complete
   const before=await canonical(root), checkpoints=(await listCheckpoints(root)).length;
   const direct=await call(T.skillPreview,{id:skill.id}); const d=ok(direct);
   assert.equal(d.approval.surface,'chat'); assert.equal(d.presentation.resolved,'text'); complete(direct);
-  assert.equal(d.projectSettings.presentationSources.mode,'local override');
+  assert.equal(d.projectSettings.presentationSources.graphics,'local override');
   const catalog=await client.listTools(); const gateway=catalog.tools.find(x=>x.name===T.text);
   assert.equal(gateway._meta?.ui?.resourceUri,undefined);
   for(const tool of [T.skillPreview,T.skillReview]) assert.ok(gateway.inputSchema.properties.tool.enum.includes(tool));
-  const explicit=await call(T.skillPreview,{id:skill.id,presentation:'text'}); complete(explicit); assert.equal(ok(explicit).presentation.scope,'invocation');
+  const explicit=await call(T.skillPreview,{id:skill.id,presentation:'text'}); complete(explicit); assert.equal(ok(explicit).presentation.scope,'project');
   const previewed=await text(T.skillPreview,{id:skill.id}); complete(previewed); const preview=ok(previewed).preview;
   assert.equal(previewed._meta?.ui?.resourceUri,undefined);
   assert.deepEqual(await canonical(root),before); assert.equal((await listCheckpoints(root)).length,checkpoints);
@@ -66,24 +66,24 @@ test('Skill Preview uses effective local text over shared UI, preserves complete
   const fresh=ok(await text(T.skillPreview,{id:skill.id})).preview;
   const accepted=ok(await text(T.skillReview,{id:skill.id,action:'promote',approved:true,preview:fresh}));
   assert.equal(accepted.skill.status,'active'); assert.equal(accepted.presentation.resolved,'text');
-  assert.equal((await projectSettings(root)).presentation.mode,'text');
+  assert.equal((await projectSettings(root,true)).presentation.graphics,false);
 });
 
 test('Skill Preview uses local UI over shared text; explicit text gateway overrides once without persisting',async t => {
   const {root,client,call,text}=await fixture(t,apps); const skill=await candidate(root); await modes(root,'text','ui');
-  const uiResult=await call(T.skillPreview,{id:skill.id}); const ui=ok(uiResult); assert.ok(uiResult.content[0].text.includes(skillInput.content)); assert.match(uiResult.content[0].text,/Only if this host cannot render/); assert.equal(ui.presentation.resolved,'ui'); assert.equal(ui.approval.surface,'mcp-app'); assert.equal(ui.approval.chatFallback,'only-if-app-cannot-render');
+  const uiResult=await call(T.skillPreview,{id:skill.id}); const ui=ok(uiResult); assert.ok(uiResult.content[0].text.includes(skillInput.content)); assert.match(uiResult.content[0].text,/also be reviewed in the desktop card/); assert.equal(ui.presentation.resolved,'ui'); assert.equal(ui.approval.surface,'chat'); assert.equal(ui.approval.graphics,true);
   const catalog=await client.listTools(); assert.ok(catalog.tools.find(x=>x.name===T.skillPreview)._meta.ui.resourceUri);
   const preview=await text(T.skillPreview,{id:skill.id}); complete(preview); assert.equal(ok(preview).approval.surface,'chat'); assert.equal(ok(preview).presentation.scope,'invocation');
-  assert.equal((await projectSettings(root)).presentation.mode,'ui'); assert.equal((await getProjectSkill(root,skill.id)).status,'candidate');
+  assert.equal((await projectSettings(root,true)).presentation.graphics,true); assert.equal((await getProjectSkill(root,skill.id)).status,'candidate');
 });
 
 for (const mode of ['auto','ui']) test(`Skill Preview without advertised Apps respects ${mode} and supplies complete fallback`,async t=>{
   const {root,call,text}=await fixture(t); const skill=await candidate(root); await modes(root,mode);
   const result=await call(T.skillPreview,{id:skill.id}); const data=ok(result);
-  assert.equal(data.approval.appSupportAdvertised,false); assert.ok(result.content[0].text.includes(skillInput.content));
+  assert.equal(data.approval.graphics,false); assert.ok(result.content[0].text.includes(skillInput.content));
   assert.equal(data.approval.surface,'chat');
-  assert.equal(data.presentation.resolved,mode==='auto'?'text':'ui');
-  assert.match(result.content[0].text,/Show the complete preview in chat/); if(mode==='auto') complete(result);
+  assert.equal(data.presentation.resolved,'text');
+  assert.match(result.content[0].text,/Show the complete preview in chat/); complete(result);
   const explicit=await text(T.skillPreview,{id:skill.id}); complete(explicit); assert.equal(ok(explicit).approval.surface,'chat');
   assert.equal((await getProjectSkill(root,skill.id)).status,'candidate');
 });

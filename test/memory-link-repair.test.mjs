@@ -20,7 +20,7 @@ async function fixture(t,layer='local') {
  return f;
 }
 async function mcp(t,f) {
- const server=createServer({projectRoot:f.root}),client=new Client({name:'repair-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+ const server=createServer({projectRoot:f.root}),client=new Client({title:'Codex Desktop', name:'repair-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
  const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);
  t.after(async()=>{await client.close();await server.close();});
  return (name,args={})=>client.callTool({name,arguments:{projectRoot:f.root,...args}});

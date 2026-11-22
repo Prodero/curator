@@ -40,8 +40,8 @@ test("zero-project status opens onboarding and initializes through the existing 
   try {
     const tools = await client.listTools();
     const openTool = tools.tools.find((tool) => tool.name === PRODERO_TOOLS.open);
-    assert.match(openTool?.description ?? "", /UI\/auto launch requests/);
-    assert.match(openTool?.description ?? "", /text-mode project use prodero_text with tool=prodero_open/);
+    assert.match(openTool?.description ?? "", /desktop card/);
+    assert.match(openTool?.description ?? "", /Otherwise use prodero_text with tool=prodero_open/);
     assert.match(openTool?.description ?? "", /Bootstrap Context/);
     assert.match(openTool?.description ?? "", /Does not create a session/);
     assert.doesNotMatch(openTool?.description ?? "", /Codex|Claude|Cursor/);
@@ -94,7 +94,7 @@ test("MCP registers Prodero tools, status, and the App resource", async () => {
 
   const timings = [];
   const server = createServer({ projectRoot:root, instrument: (timing) => timings.push(timing) });
-  const client = new Client({ name: "prodero-test", version: "1.0.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } });
+  const client = new Client({ title:'Codex Desktop', name: "prodero-test", version: "1.0.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
@@ -160,7 +160,8 @@ test("MCP registers Prodero tools, status, and the App resource", async () => {
     assert.equal(prepared.structuredContent?.result.context.metrics.estimated, true);
     assert.equal(prepared.structuredContent?.result.context.snapshot.sessionId, prepared.structuredContent?.result.session.id);
     assert.equal(prepared.structuredContent?.result.agentUsage, undefined);
-    assert.match(prepared.content[0].text, /^Prodero prepared \d+ relevant knowledge item\(s\) and \d+ skill\(s\) for this task\.$/);
+    assert.equal(prepared.content[0].text, prepared.structuredContent.presentation.text);
+    assert.match(prepared.content[0].text, /Context Ready/);
     const context = await client.callTool({ name: PRODERO_TOOLS.context, arguments: { projectRoot: root, task: "MCP UI" } });
     assert.equal(context.structuredContent?.action, "context");
 

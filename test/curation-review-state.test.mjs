@@ -32,7 +32,7 @@ const stateFile=(root,r)=>path.join(root,'.prodero/local/curation-reviews',r.sna
 const bytes=async root=>JSON.stringify(await listKnowledge(root));
 const choose=(root,r,unit,choice)=>stageCurationDecisions(root,{...identity(r),decisions:{[unit.id]:choice}});
 const defer=(root,r)=>controlCurationReview(root,{...identity(r),action:'defer_issue',unitId:issue(r).id});
-async function client(t,root,apps=true) {const server=createServer({projectRoot:root}),client=new Client({name:'phase-one-test',version:'1'},{capabilities:apps?{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}:{}});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();});return client;}
+async function client(t,root,apps=true) {const server=createServer({projectRoot:root}),client=new Client({title:apps?'Codex Desktop':undefined, name:'phase-one-test',version:'1'},{capabilities:apps?{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}:{}});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();});return client;}
 function counts(p){return {analyzed:p.analyzedSourceCount,ready:p.readyChangeGroups,input:p.needsInputNow,deferred:p.deferredQuestions,unchanged:p.unchanged,unresolved:p.unresolved};}
 const deferredCounts={analyzed:3,ready:0,input:0,deferred:1,unchanged:2,unresolved:1};
 

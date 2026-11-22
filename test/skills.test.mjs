@@ -177,7 +177,7 @@ test("legacy Markdown skills stay compatible while invalid statuses fail closed"
 test("MCP create/list/get/review and Status/Skills App state follow explicit versus inferred intent", async (t) => {
   const root = await fixture(t);
   const server = createServer({projectRoot:root});
-  const client = new Client({ name: "project-skills-test", version: "1.0" });
+  const client = new Client({ name: "project-skills-test", title: "Codex Desktop", version: "1.0" });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st); await client.connect(ct);
   t.after(async () => { await client.close(); await server.close(); });
@@ -254,7 +254,7 @@ test('agent reads multiple skills without App attachments while explicit Skills 
  const prepared=await prepareProject(root,{task:'Capture candidate'});
  await recordProjectSession(root,prepared.session.id,[{type:'skill_candidate',...input,title:'Pending procedure',scopeHint:'project'}]);
  await closeProjectSession(root,prepared.session.id);
- const server=createServer({projectRoot:root}),client=new Client({name:'skills-reader',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}),[a,b]=InMemoryTransport.createLinkedPair();
+ const server=createServer({projectRoot:root}),client=new Client({name:'skills-reader',title:'Codex Desktop',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}),[a,b]=InMemoryTransport.createLinkedPair();
  await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();});
  const instructions=client.getInstructions();
  for(const guidance of [instructions,await readAgentInstructions(root)]){

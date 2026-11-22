@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
-import {modeSchema, themeSchema} from '../settings-definition.js';
+import {graphicsSchema, modeSchema, themeSchema} from '../settings-definition.js';
 import {assertSafePath, projectDataPath, ensureSelfIgnoredPrivateDirectory, writeFileAtomic} from './storage.js';
 import {ownsSyncLock} from './sync-transaction.js';
 
 export const LOCAL_PREFERENCES_VERSION = 1;
 const relativePath = 'local/preferences.json';
-type Presentation = {mode?: ReturnType<typeof modeSchema.parse>; theme?: ReturnType<typeof themeSchema.parse>};
+type Presentation = {graphics?: boolean; mode?: ReturnType<typeof modeSchema.parse>; theme?: ReturnType<typeof themeSchema.parse>};
 type Document = Record<string, unknown> & {version: 1; presentation?: Record<string, unknown>};
 export interface PreferenceDiagnostic {code: string; cause: string; recovery: string}
 interface Preferences {presentation: Presentation; document?: Document; diagnostics: PreferenceDiagnostic[]}
@@ -39,7 +39,7 @@ export async function readLocalPreferences(root: string): Promise<Preferences> {
   return {...fallback, diagnostics: [diagnostic('PRODERO_LOCAL_PREFERENCES_INVALID', 'Local preferences must contain presentation overrides only; shared policy or identity overrides are not supported.')]};
  }
  const presentation: Presentation = {}, diagnostics: PreferenceDiagnostic[] = [];
- for (const [key, schema] of [['mode', modeSchema], ['theme', themeSchema]] as const) {
+ for (const [key, schema] of [['graphics', graphicsSchema], ['mode', modeSchema], ['theme', themeSchema]] as const) {
   const value = (raw.presentation as Record<string, unknown> | undefined)?.[key];
   if (value === undefined) continue;
   const parsed = schema.safeParse(value);
@@ -51,19 +51,20 @@ export async function readLocalPreferences(root: string): Promise<Preferences> {
 }
 
 /** Caller owns the shared Sync/migration lock and has checked canonical write gates. */
-export async function saveLocalPreference(root: string, key: 'mode' | 'theme', value: unknown, reset: boolean): Promise<void> {
+export async function saveLocalPreference(root: string, key: 'graphics' | 'theme', value: unknown, reset: boolean): Promise<void> {
  if (!ownsSyncLock(root)) throw new Error('Local preferences require the shared project writer lock.');
- if (key !== 'mode' && key !== 'theme') throw new Error('Only presentation mode and theme may be saved as local preferences.');
+ if (key !== 'graphics' && key !== 'theme') throw new Error('Only graphics and theme may be saved as local preferences.');
  if (reset && value !== undefined) throw new Error('Reset requires no value.');
- const parsed = reset ? undefined : (key === 'mode' ? modeSchema : themeSchema).parse(value);
+ const parsed = reset ? undefined : (key === 'graphics' ? graphicsSchema : themeSchema).parse(value);
  const current = await readLocalPreferences(root);
  if (current.diagnostics.length) {
   const issue = current.diagnostics[0];
   throw new Error(`${issue.code}: ${issue.cause} ${issue.recovery}`);
  }
- if (reset && current.document?.presentation?.[key] === undefined) return;
+ if (reset && current.document?.presentation?.[key] === undefined && !(key === 'graphics' && current.document?.presentation?.mode !== undefined)) return;
  const document: Document = current.document ?? {version: LOCAL_PREFERENCES_VERSION};
  const presentation = {...document.presentation};
+ if (key === 'graphics') delete presentation.mode;
  if (reset) delete presentation[key];
  else presentation[key] = parsed;
  await ensureSelfIgnoredPrivateDirectory(root, 'local');

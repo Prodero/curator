@@ -161,7 +161,7 @@ for (const mode of ['deterministic', 'assisted', 'unavailable', 'failure']) test
   t.after(async () => { await client.close(); await server.close(); });
   const call = (name, args = {}) => client.callTool({ name, arguments: { projectRoot: root, ...args } });
   const raw = await call(PRODERO_TOOLS.skillPreview, { id: skill.id }); assert.ok(!raw.isError);
-  assert.equal(raw.structuredContent.approval.appSupportAdvertised, false);
+  assert.equal(raw.structuredContent.approval.graphics, false);
   assert.equal(raw.structuredContent.approval.surface, 'chat');
   assert.equal(raw.structuredContent.presentation.resolved, 'text');
   assert.equal(raw.structuredContent.approval.chatFallback, undefined);

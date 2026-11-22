@@ -173,9 +173,12 @@ for(const mode of ['production','development'])test(`revised F01 ${mode} global 
   const {entry}=JSON.parse(await fs.readFile(path.join(base,'.local/state/prodero/host-integrations/codex/receipt.json'),'utf8'));
   Object.assign(env,entry.env);
   const {args,command}=entry;
-  const launch=(root)=>stdio(t,root,args,'codex-mcp-client',undefined,env,command);
-  // Same command and arguments, only host-owned cwd differs. Keep both connections live.
-  const ca=await launch(a),cb=await launch(b);
+  assert.deepEqual(entry.env_vars,['CODEX_INTERNAL_ORIGINATOR_OVERRIDE']);
+  const launch=(root,origin='codex_cli_rs')=>stdio(t,root,args,'codex-mcp-client',undefined,{...env,CODEX_INTERNAL_ORIGINATOR_OVERRIDE:origin},command);
+  // The same managed command serves both hosts and pins their independent workspaces.
+  const ca=await launch(a,'Codex Desktop'),cb=await launch(b);
+  assert.equal(ok(await ca.call('config_get')).projectSettings.presentation.graphics,true);
+  assert.equal(ok(await cb.call('config_get')).projectSettings.presentation.graphics,false);
   assert.equal(ok(await ca.call('open')).project.root,a);assert.equal(ok(await cb.call('open')).project.root,b);
   await unchanged(a);await unchanged(b);
   const initial=await Promise.all([ca.call('initialize'),cb.call('text',{tool:'prodero_initialize'})]);initial.forEach(ok);

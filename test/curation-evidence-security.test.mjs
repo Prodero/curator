@@ -24,7 +24,7 @@ async function fixture(t, content='Decision:\nCedarAPI tests must obtain SERVICE
   await fs.mkdir(path.join(root,'tests'));
   await fs.writeFile(path.join(root,'tests/ordinary.ts'),safe);
   const server=createServer({projectRoot:root});
-  const client=new Client({name:'f03-security-regression',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+  const client=new Client({title:'Codex Desktop', name:'f03-security-regression',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
   const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);
   t.after(async()=>{await client.close();await server.close();});
   const call=(name,args)=>client.callTool({name,arguments:args});

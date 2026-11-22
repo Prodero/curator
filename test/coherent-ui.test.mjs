@@ -25,7 +25,7 @@ async function fixture(t, options = {}) {
   await closeProjectSession(root, session.session.id);
   const timings = [];
   const server = createServer({ instrument: timing => timings.push(timing.phase) });
-  const client = new Client({ name:'coherent-ui', version:'1' }, { capabilities:{ roots:{listChanged:false}, extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}} } });
+  const client = new Client({ title:'Codex Desktop', name:'coherent-ui', version:'1' }, { capabilities:{ roots:{listChanged:false}, extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}} } });
   client.setRequestHandler(ListRootsRequestSchema, async () => {
     await options.onRoots?.();
     return { roots:[{ uri:pathToFileURL(root).href, name:'fixture' }] };

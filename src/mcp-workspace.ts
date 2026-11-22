@@ -56,7 +56,7 @@ export function installWorkspaceBoundary(server: McpServer, options: { projectRo
   const operations = new AsyncLocalStorage<Operation>();
   const register = server.server.setRequestHandler.bind(server.server);
   server.server.setRequestHandler = (schema, handler) => register(schema, (request, extra) =>
-    request.method === 'tools/call' ? operations.run({}, () => handler(request, extra)) : handler(request, extra));
+    (request.method === 'tools/call' || request.method === 'tools/list') ? operations.run({}, () => handler(request, extra)) : handler(request, extra));
 
   async function authority(): Promise<Authority> {
     if (fixed) return { roots: [await recheck(fixed)], primary: fixed };

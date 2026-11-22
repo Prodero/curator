@@ -12,7 +12,7 @@ import { reviewSessionKnowledge, mutateSessionKnowledge } from '../dist/core/ses
 import { knowledgeUi } from './helpers/knowledge-ui.mjs';
 async function fixture(t,entries=[{type:'discovery',title:'Portal sending',content:'Portal sending is disabled.',scopeHint:'global'}]) {
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-session-review-'));await fs.mkdir(path.join(root,'.git'));
- const server=createServer({projectRoot:root}),client=new Client({name:'session-review-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+ const server=createServer({projectRoot:root}),client=new Client({title:'Codex Desktop',name:'session-review-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
  const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);
  t.after(async()=>{await client.close();await server.close();await fs.rm(root,{recursive:true,force:true});});
  const call=(name,args={})=>client.callTool({name,arguments:{projectRoot:root,...args}});

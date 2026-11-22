@@ -59,7 +59,7 @@ test('synthetic UI and action are registered over MCP, then disappear after fixt
   const root=await temporary(t);const plugins=path.join(root,'installation');const directory=await fixture(plugins,'new_capability',{ui:{resource:'ui.html',action:'greet'}});await fs.writeFile(path.join(directory,'ui.html'),'<html>Independent contribution</html>');
   for(const present of [true,false]) {
     if(!present)await fs.rm(directory,{recursive:true});
-    const server=createServer({projectRoot:root,pluginRoot:plugins});const client=new Client({name:'add-remove',version:'1'});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);
+    const server=createServer({projectRoot:root,pluginRoot:plugins});const client=new Client({title:'Codex Desktop',name:'add-remove',version:'1'});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);
     try {
       const list=await client.callTool({name:'prodero_plugins',arguments:{}});assert.equal(list.structuredContent.plugins.length,present?1:0);
       const tool=(await client.listTools()).tools.find(t=>t.name==='prodero_plugin_new_capability');assert.equal(Boolean(tool),present);

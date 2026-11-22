@@ -46,7 +46,7 @@ test('Status preserves planner data outside the normal UI without moderation sug
 test('Context Ready uses product labels, local disclosure and unchanged MCP telemetry', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'prodero-lifecycle-ui-'));
   const server = createServer({projectRoot:root});
-  const client = new Client({ name: 'lifecycle-ui', version: '1' },{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+  const client = new Client({ title:'Codex Desktop', name: 'lifecycle-ui', version: '1' },{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st); await client.connect(ct);
   t.after(async () => { await client.close(); await server.close(); await fs.rm(root, { recursive: true, force: true }); });

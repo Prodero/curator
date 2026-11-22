@@ -20,6 +20,7 @@ import { SETTINGS_ROUTING, settingKeySchema } from "./settings-definition.js";
 import { buildViewModel, renderText } from "./presentation.js";
 import { sessionCloseReceipt } from './conversation-presentation.js';
 import { presentationTools } from "./presentation-server.js";
+import { installDesktopPresentation } from "./desktop-presentation.js";
 import { installPresentationTrace } from "./presentation-trace.js";
 import { installDiagnosticBoundary } from "./diagnostic-boundary.js";
 import { randomUUID } from "node:crypto";
@@ -37,7 +38,6 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   registerAppResource,
-  getUiCapability,
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
@@ -146,7 +146,9 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
   );
   installDiagnosticBoundary(server);
   const workspaceRoot = installWorkspaceBoundary(server, options);
-  const {register:registerAppTool,registerGateway} = presentationTools(server, workspaceRoot);
+  const codexDesktopLaunch = Boolean(options.localStdio) && process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE === "Codex Desktop";
+  const desktop = installDesktopPresentation(server, workspaceRoot, codexDesktopLaunch);
+  const {register:registerAppTool,registerGateway} = presentationTools(server, workspaceRoot, desktop);
   installPresentationTrace(server);
   server.registerTool(PRODERO_TOOLS.instructionsRead, {
     title: "Read Prodero Runtime Instructions",
@@ -159,17 +161,18 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
   server.registerTool(PRODERO_TOOLS.configGet,{
     title:"Show Prodero Project Settings", description:SETTINGS_ROUTING,
     inputSchema:{projectRoot:projectRootSchema},annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
-  },async({projectRoot})=>{
-    const view=await projectSettings(await workspaceRoot(projectRoot));
+  },async({projectRoot},extra)=>{
+    const view=await projectSettings(await workspaceRoot(projectRoot),desktop(extra._meta));
     const payload={ok:true,action:"config-get",projectSettings:view};
     return text(payload,renderText(buildViewModel(payload)));
   });
   server.registerTool(PRODERO_TOOLS.configSet,{
-    title:"Change Prodero Project Settings",description:SETTINGS_ROUTING+" Change one known setting. Value must be an allowed enum ID or an integer context budget between 1 and 1,000,000. Use reset:true without value to remove one local presentation override. Preserves unrelated fields; never stores settings as knowledge.",
-    inputSchema:{projectRoot:projectRootSchema,key:settingKeySchema,value:z.union([z.string(),z.number()]).optional(),reset:z.boolean().optional()},
+    title:"Change Prodero Project Settings",description:SETTINGS_ROUTING+" Change one known setting. Value must be a graphics boolean, an allowed theme ID or an integer context budget between 1 and 1,000,000. Use reset:true without value to remove one local presentation override. Preserves unrelated fields; never stores settings as knowledge.",
+    inputSchema:{projectRoot:projectRootSchema,key:settingKeySchema,value:z.union([z.boolean(),z.string(),z.number()]).optional(),reset:z.boolean().optional()},
     annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
-  },async({projectRoot,key,value,reset})=>{
-    const view=await setProjectSetting(await workspaceRoot(projectRoot),key,value,{reset});
+  },async({projectRoot,key,value,reset},extra)=>{
+    const view=await setProjectSetting(await workspaceRoot(projectRoot),key,value,{reset,desktop:desktop(extra._meta)});
+    if(key==="presentation.graphics")server.sendToolListChanged();
     const updated=view.settings.find(s=>s.key===key)!;
     return text({ok:true,action:"config-set",updated,projectSettings:view},reset?`${updated.label} local override removed: ${updated.displayValue} (${updated.source}).`:`${updated.label} saved: ${updated.displayValue}.${key.startsWith('presentation.')?' Saved on this checkout.':''}`);
   });
@@ -189,7 +192,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     title:"Review knowledge", description:"Analyze, preview or defer knowledge improvements. Protected changes can only be applied from the graphical review; text remains preview-only.",
     inputSchema:{projectRoot:projectRootSchema,action:z.enum(["plan","simulate","defer"]).default("plan"),planId:z.string().optional(),reviewId:z.string().optional(),fresh:z.boolean().optional().describe('Explicit current-knowledge preview; preserves old reviews without inheriting approvals.')},
     _meta:{ui:{resourceUri:PRODERO_RESOURCE_URI}},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}
-  },async({projectRoot,action,planId,reviewId,fresh})=>reviewResult(async()=>{
+  },async({projectRoot,action,planId,reviewId,fresh},_extra,presentation)=>reviewResult(async()=>{
     if(fresh&&reviewId)throw new CurationReviewError('invalid_review','Choose either a fresh current preview or an exact saved review.');
     const root=await workspaceRoot(projectRoot);
     let review=reviewId?await resumeCurationReview(root,reviewId):undefined;
@@ -200,11 +203,11 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     if(action!=="plan"&&!planId)throw new Error("Exact curation plan required");
     const result=action==="defer"?await deferKnowledgeCuration(root,plan.planId):action==="simulate"?await simulateKnowledgeCuration(root,plan,undefined,undefined,undefined,review?.snapshot.revision):undefined;
     const projected = await curationReviewView(root,plan,review,{fresh});
-    return {action:"curation",root,plan,result,...projected,...(fresh?{userInitiatedManagement:true,historyDiagnostics:await curationHistoryDiagnostics(root)}:{}),...(review?{graphical:(await graphicalReviewPayload(root,review)).graphical}:{}),appReviewAvailable:Boolean(getUiCapability(server.server.getClientCapabilities())?.mimeTypes?.includes(RESOURCE_MIME_TYPE)),trustedReviewAvailable:false,deferred:action==="defer"};
+    return {action:"curation",root,plan,result,...projected,...(fresh?{userInitiatedManagement:true,historyDiagnostics:await curationHistoryDiagnostics(root)}:{}),...(review?{graphical:(await graphicalReviewPayload(root,review)).graphical}:{}),appReviewAvailable:presentation?.resolved==="ui",trustedReviewAvailable:false,deferred:action==="defer"};
   }));
-  const requireAppReview=()=>{
-    if(!getUiCapability(server.server.getClientCapabilities())?.mimeTypes?.includes(RESOURCE_MIME_TYPE))
-      throw new CurationReviewError('review_unavailable','This connection does not advertise MCP Apps support. Knowledge review is preview-only.');
+  const requireAppReview=async(root:string,meta?:Record<string,unknown>)=>{
+    if(!(await projectSettings(root,desktop(meta))).presentation.graphics)
+      throw new CurationReviewError('review_unavailable','Graphical review requires enabled cards in ChatGPT Desktop or Codex Desktop.');
   };
   const reviewIdentity={projectRoot:projectRootSchema,reviewId:z.string().regex(/^review_[a-zA-Z0-9_]+$/),planHash:z.string().regex(/^[a-f0-9]{64}$/)};
   const reviewResult=async(operation:()=>Promise<unknown>)=>{
@@ -233,10 +236,10 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
       reviewRevisionId:z.string().optional(),answerLogHash:z.string().optional(),questionId:z.string().optional(),questionVersion:z.number().int().positive().optional(),choiceId:z.string().optional(),rawText:z.string().max(8192).optional(),requestId:z.string().optional(),replacesAnswerId:z.string().optional(),reviewId:reviewIdentity.reviewId.optional(),planHash:reviewIdentity.planHash.optional(),
       decisionRevision:z.number().int().nonnegative().optional(),decisions:z.record(z.string(), z.enum(['current','suggested','deferred'])).optional()}).strict(),
     _meta:{ui:{resourceUri:PRODERO_RESOURCE_URI,visibility:["app"]}},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
-  },async rawInput=>reviewResult(async()=>{
-    requireAppReview();
+  },async (rawInput,extra)=>reviewResult(async()=>{
     const input=reviewInput.parse(rawInput);
     const root=await workspaceRoot(input.projectRoot);
+    await requireAppReview(root,extra._meta);
     if(['summary','analyze','answer','question_later','question_reopen','retry_analysis'].includes(input.action)){const {projectRoot:ignored,...graphical}=input;return graphicalReviewAction(root,graphical as any);}
     const legacy=input as Exclude<typeof input,{action:'summary'|'analyze'|'answer'|'question_later'|'question_reopen'|'retry_analysis'}>;
     const review=legacy.action==='create'?await createCurationReview(root,undefined,undefined,{fresh:legacy.fresh}):(legacy.action==='inspect'||legacy.action==='preview')?await resumeCurationReview(root,legacy.reviewId):legacy.action==='decide'?await stageCurationDecisions(root,legacy):await controlCurationReview(root,legacy);
@@ -249,9 +252,9 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     title:"Apply reviewed knowledge",description:"Apply exactly the saved graphical review decisions after the user clicks Apply changes. Never call during render, analysis, refresh or simulation.",
     inputSchema:z.object({...reviewIdentity,decisionRevision:z.number().int().nonnegative(),selectedIds:z.array(z.string()).min(1).max(10000),reviewRevisionId:z.string().regex(/^revision_[a-f0-9]{64}$/).optional(),selectionHash:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict(),
     _meta:{ui:{resourceUri:PRODERO_RESOURCE_URI,visibility:["app"]}},annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false},
-  },async input=>reviewResult(async()=>{
-    requireAppReview();
+  },async (input,extra)=>reviewResult(async()=>{
     const root=await workspaceRoot(input.projectRoot);
+    await requireAppReview(root,extra._meta);
     const result=await executeCurationReview(root,input);
     return {action:'curation-applied',root,result,...(result.successor?.snapshot.revision?.historyPolicy==='fresh-current'?{userInitiatedManagement:true,plan:result.successor.snapshot.plan,review:result.successor,projection:result.projection}:{} )};
   }));
@@ -302,7 +305,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.open,
     {
       title: "Open Prodero",
-      description: "Open Prodero Project Intelligence and return a small deterministic Bootstrap Context containing only applicable persistent required instructions. Does not create a session. Use this for UI/auto launch requests. For a text-mode project use prodero_text with tool=prodero_open instead, to avoid an empty App container.",
+      description: "Open Prodero Project Intelligence and return a small deterministic Bootstrap Context containing only applicable persistent required instructions. Does not create a session. Always show the text UI. When presentation.graphics is true this tool also supplies the desktop card. Otherwise use prodero_text with tool=prodero_open.",
       inputSchema: { projectRoot: projectRootSchema, scope: z.string().trim().max(300).optional() },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: PRODERO_RESOURCE_URI } },
@@ -574,7 +577,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.promotionPreview,
     {
       title: "Review Local Knowledge Promotion",
-      description: "Build a read-only semantic consolidation proposal from Local Knowledge into Versioned Knowledge. The proposal distinguishes new, merge, supersede, covered, and conflict outcomes. It never publishes knowledge or implies approval; leave the decision to the human in the attached App.",
+      description: "Build a read-only semantic consolidation proposal from Local Knowledge into Versioned Knowledge. The proposal distinguishes new, merge, supersede, covered, and conflict outcomes. It never publishes knowledge or implies approval; show the exact preview for explicit human approval in chat or in the desktop card.",
       inputSchema: { projectRoot: projectRootSchema, ids: z.array(memoryIdSchema).max(50).optional(), includeAll: z.boolean().optional() },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: PRODERO_RESOURCE_URI } },
@@ -741,7 +744,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.skillPreview,
     {
       title: "Preview Project Skill",
-      description: "Preview a candidate as a reusable Project Skill before human approval. Optional draft revisions are previewed, never activated. Optional Skill Curator uses bounded source observations, related knowledge and active skill evidence; failures fall back to a deterministic draft. Set recurate=true only on explicit re-curation intent, including proposed updates of active skills. Edited drafts bypass the model; pass previousPreview to retain the update target and stale-version protection. Use the effective presentation: text mode or auto without Apps returns the full preview for explicit chat approval; UI uses the attached review App with Add Skill, Edit, and Dismiss. If the App cannot render, show the full preview in chat instead. Leave approval to the human; never infer it. Use prodero_text to guarantee no App attachment.",
+      description: "Preview a candidate as a reusable Project Skill before human approval. Optional draft revisions are previewed, never activated. Optional Skill Curator uses bounded source observations, related knowledge and active skill evidence; failures fall back to a deterministic draft. Set recurate=true only on explicit re-curation intent, including proposed updates of active skills. Edited drafts bypass the model; pass previousPreview to retain the update target and stale-version protection. Always show the complete preview for explicit chat approval. Enabled desktop cards also offer Add Skill, Edit, and Dismiss. Leave approval to the human; never infer it. Use prodero_text to guarantee no App attachment.",
       inputSchema: { projectRoot: projectRootSchema, id: z.string(), draft: skillInputSchema.optional(), recurate: z.boolean().optional(), previousPreview: skillPreviewSchema.optional() },
       _meta: { ui: { resourceUri: PRODERO_RESOURCE_URI } },
     },
@@ -751,17 +754,16 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
       const config = await readConfig(root);
       const preview = await previewProjectSkill(root, id, { draft, recurate, previousPreview, provider: config?.knowledgeEngine?.mode === "assisted" ? mcpSamplingProvider(server) : undefined });
       const skill = await getProjectSkill(root, id);
-      const appSupportAdvertised = Boolean(getUiCapability(server.server.getClientCapabilities())?.mimeTypes?.includes(RESOURCE_MIME_TYPE));
-      const chat = presentation.resolved === "text" || !appSupportAdvertised;
+      const graphics = presentation.resolved === "ui";
       const operation = preview.disposition?.action ?? "create";
       const covered = operation === "covered";
       const operationLabel = { create: "Create Project Skill", update: "Update existing Project Skill", covered: "Already covered; no changes to apply", "keep-separate": "Create separate Project Skill" }[operation];
       const summary = [`Operation: ${operationLabel}`, ...(preview.target ? [`Target: ${preview.target.title} (${preview.target.id})`] : []), ...(preview.notice ? [`Notice: ${preview.notice}`] : [])].join("\n");
       const coveredGuidance = "Inspect the existing skill or dismiss this candidate. Promotion is unavailable; do not request approval to apply this preview.";
-      const guidance = covered ? coveredGuidance : chat ? "Show the complete preview in chat and obtain explicit human approval before calling prodero_skill_review with approved=true and this exact preview." : "Review this skill in the attached MCP App using Add Skill, Edit, or Dismiss. Do not ask for approval in chat when the App can render. Never approve on the human's behalf.";
-      const fallback = "Only if this host cannot render the MCP App: show the complete text preview below. " + (covered ? coveredGuidance : "Obtain explicit human approval before calling prodero_skill_review with approved=true and this exact preview.");
-      return text({ ok: true, action: "skill-preview", preview, skill, result: await projectSkillsView(root), approval: { required: !covered, surface: chat ? "chat" : "mcp-app", appSupportAdvertised, ...(!chat ? {chatFallback: "only-if-app-cannot-render"} : {}) }, uiState: { view: "skills" } },
-        `${summary}\n\n${guidance}\n\n${chat ? "" : fallback + "\n\n"}${skillMarkdown({ ...skill, ...preview.draft, candidateTitle: skill.title })}`);
+      const guidance = covered ? coveredGuidance : "Show the complete preview in chat and obtain explicit human approval before calling prodero_skill_review with approved=true and this exact preview." + (graphics ? " The same preview can also be reviewed in the desktop card using Add Skill, Edit, or Dismiss." : "");
+      return text({ ok: true, action: "skill-preview", preview, skill, result: await projectSkillsView(root), approval: { required: !covered, surface: "chat", graphics }, uiState: { view: "skills" } },
+        `${summary}\n\n${guidance}\n\n${skillMarkdown({ ...skill, ...preview.draft, candidateTitle: skill.title })}`);
+
     },
   );
 
@@ -770,7 +772,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.skillReview,
     {
       title: "Review Project Skill Candidate",
-      description: "Promote only the exact preview the human approved: first call prodero_skill_preview using the effective presentation, or prodero_text for a complete text preview. The review App or explicit chat approval submits approved=true and the exact preview as a workflow safeguard, not proof of human consent. Text mode and auto without Apps use chat; UI uses the App with chat fallback only when it cannot render. Never automatically promote inferred candidates. Dismiss retains procedure and provenance.",
+      description: "Promote only the exact preview the human approved: first call prodero_skill_preview using the effective presentation, or prodero_text for a complete text preview. The review App or explicit chat approval submits approved=true and the exact preview as a workflow safeguard, not proof of human consent. Always show the matching text preview. Desktop cards offer the same review actions. Never automatically promote inferred candidates. Dismiss retains procedure and provenance.",
       inputSchema: { projectRoot: projectRootSchema, id: z.string(), action: z.enum(["promote", "dismiss"]), reason: z.string().trim().max(1_000).optional(), approved: z.boolean().optional(), preview: skillPreviewSchema.optional() },
       _meta: { ui: { resourceUri: PRODERO_RESOURCE_URI } },
     },
@@ -838,6 +840,6 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
   );
 
   registerGateway();
-  registerPluginTools(server, new PluginRegistry(options.pluginRoot), explicit => workspaceRoot( explicit));
+  registerPluginTools(server, new PluginRegistry(options.pluginRoot), workspaceRoot, desktop);
   return server;
 }

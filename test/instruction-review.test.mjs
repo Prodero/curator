@@ -10,7 +10,7 @@ import { writeKnowledge } from '../dist/core/memory.js';
 import { knowledgeUi } from './helpers/knowledge-ui.mjs';
 async function fixture(t,{count=20,critical=false,budget=2000,contents}={}) {
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-instruction-review-'));await fs.mkdir(path.join(root,'.git'));
- const server=createServer({projectRoot:root}),client=new Client({name:'instruction-review-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+ const server=createServer({projectRoot:root}),client=new Client({title:'Codex Desktop', name:'instruction-review-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
  const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);
  t.after(async()=>{await client.close();await server.close();await fs.rm(root,{recursive:true,force:true});});
  const call=(name,args={})=>client.callTool({name,arguments:{projectRoot:root,...args}});

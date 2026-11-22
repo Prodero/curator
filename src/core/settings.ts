@@ -11,20 +11,24 @@ async function supportedConfig(root:string) {
  return config;
 }
 
-export function effectiveSettings(config:ProderoConfig|null, local:Awaited<ReturnType<typeof readLocalPreferences>>['presentation']={}) {
- const legacy={'presentation.mode':config?.presentation?.mode,'presentation.theme':config?.presentation?.theme,'context.max_tokens':config?.context?.max_tokens ?? config?.context?.budgetTokens};
- const overrides={'presentation.mode':local.mode,'presentation.theme':local.theme,'context.max_tokens':undefined};
- const values={...legacy,'presentation.mode':local.mode ?? legacy['presentation.mode'],'presentation.theme':local.theme ?? legacy['presentation.theme']};
+type LocalPresentation = Awaited<ReturnType<typeof readLocalPreferences>>['presentation'];
+function legacyGraphics(mode: LocalPresentation['mode']) {
+ return mode === undefined ? undefined : mode !== 'text';
+}
+
+export function effectiveSettings(config:ProderoConfig|null, local:LocalPresentation={}) {
+ const legacy={'presentation.graphics':legacyGraphics(config?.presentation?.mode),'presentation.theme':config?.presentation?.theme,'context.max_tokens':config?.context?.max_tokens ?? config?.context?.budgetTokens};
+ const overrides={'presentation.graphics':local.graphics ?? legacyGraphics(local.mode),'presentation.theme':local.theme,'context.max_tokens':undefined};
  return SETTINGS.map(def=>{
-  const value=values[def.key] ?? def.defaultValue;
+  const value=overrides[def.key] ?? legacy[def.key] ?? def.defaultValue;
   const option='options' in def ? def.options.find(o=>o.id===value):undefined;
-  return {key:def.key,group:def.group,label:def.label,description:option && 'description' in option ? option.description:def.description,type:def.type,value,
-   displayValue:option?.label ?? (typeof value==='number'?`${value.toLocaleString('en-US')} ${'unit' in def ? def.unit:''}`.trim():String(value)),
+  return {key:def.key,group:def.group,label:def.label,description:def.description,type:def.type,value,
+   displayValue:option?.label ?? (typeof value==='boolean' ? (value ? 'On' : 'Off') : typeof value==='number'?`${value.toLocaleString('en-US')} ${'unit' in def ? def.unit:''}`.trim():String(value)),
    source:overrides[def.key]!==undefined?'local override' as const:legacy[def.key]===undefined?'default' as const:def.group==='Presentation'?'legacy project default' as const:'project override' as const,
    defaultValue:def.defaultValue,...('options' in def ? {options:def.options}:{}),...('min' in def ? {min:def.min,max:def.max}:{})};
  });
 }
-export async function projectSettings(root:string) {
+export async function projectSettings(root:string, desktop=false) {
  let config:ProderoConfig|null;
  try {config=await supportedConfig(root);} catch(error) {
   // Presentation preferences are metadata, never a permission to read/write newer knowledge.
@@ -36,8 +40,10 @@ export async function projectSettings(root:string) {
   config={presentation:presentation.success?presentation.data:undefined} as ProderoConfig;
  }
  const local=await readLocalPreferences(root),settings=effectiveSettings(config,local.presentation);
- return {root,initialized:config!==null,settings,presentation:{mode:local.presentation.mode ?? config?.presentation?.mode ?? SETTINGS[0].defaultValue,theme:local.presentation.theme ?? config?.presentation?.theme ?? SETTINGS[1].defaultValue},
-  presentationSources:{mode:settings[0].source,theme:settings[1].source},diagnostics:local.diagnostics};
+ const [graphics,theme]=settings;
+ return {root,initialized:config!==null,settings:desktop ? settings : settings.filter(s=>s.key!=='presentation.graphics'),
+  presentation:{graphics:desktop && graphics.value===true,theme:local.presentation.theme ?? config?.presentation?.theme ?? SETTINGS[1].defaultValue},
+  presentationSources:{...(desktop ? {graphics:graphics.source} : {}),theme:theme.source},diagnostics:local.diagnostics};
 }
 export function renderSettings(view:Awaited<ReturnType<typeof projectSettings>>) {
  const lines=['Prodero · Project Settings'];
@@ -45,13 +51,14 @@ export function renderSettings(view:Awaited<ReturnType<typeof projectSettings>>)
   lines.push(group);
   for(const s of view.settings.filter(s=>s.group===group)) lines.push(`${s.label}: ${s.displayValue} (${s.source})`,s.description);
  }
- lines.push('Display mode and theme are saved on this checkout. Context budget is shared project configuration.');
+ lines.push('Appearance preferences are saved on this checkout. Context budget is shared project configuration.');
  for(const diagnostic of view.diagnostics)lines.push(`${diagnostic.code}: ${diagnostic.cause}`,diagnostic.recovery);
  if(!view.initialized) lines.push('Project is not initialized. Defaults are shown; initialize Prodero before saving settings.');
  return lines.join('\n\n');
 }
-export async function setProjectSetting(root:string,key:unknown,value:unknown,options:{reset?:boolean}={}) {
+export async function setProjectSetting(root:string,key:unknown,value:unknown,options:{reset?:boolean;desktop?:boolean}={}) {
  const name=settingKeySchema.parse(key),def=SETTINGS.find(s=>s.key===name)!;
+ if(name==='presentation.graphics' && !options.desktop)throw new Error('Graphic UI is available only in ChatGPT Desktop and Codex Desktop.');
  const reset=options.reset===true;
  if(reset && (value!==undefined || name==='context.max_tokens'))throw new Error('Reset requires a presentation key and no value.');
  const parsed=reset?undefined:def.validation.parse(value);
@@ -60,12 +67,12 @@ export async function setProjectSetting(root:string,key:unknown,value:unknown,op
   const config=await supportedConfig(root);
   if(!config)throw new Error('Initialize Prodero before changing project settings.');
   switch(name) {
-   case 'presentation.mode':case 'presentation.theme':
-    await saveLocalPreference(root,name==='presentation.mode'?'mode':'theme',parsed,reset);
-    return projectSettings(root);
+   case 'presentation.graphics':case 'presentation.theme':
+    await saveLocalPreference(root,name==='presentation.graphics'?'graphics':'theme',parsed,reset);
+    return projectSettings(root,options.desktop);
    case 'context.max_tokens':config.context={...config.context,max_tokens:parsed as number};break;
   }
   await writeConfig(root,config);
-  return projectSettings(root);
+  return projectSettings(root,options.desktop);
  },{waitMs:5000,...(name==='context.max_tokens'?{}:{recoverLifecycle:false,maintainIntegration:false})});
 }

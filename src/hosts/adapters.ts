@@ -4,7 +4,7 @@ import path from 'node:path';
 import {parse as parseToml} from 'smol-toml';
 import {parseTree,modify,applyEdits,type Node as JsonNode} from 'jsonc-parser';
 import {fail} from './files.js';
-export type Entry = {command:string;args:string[];type?:string;env?:Record<string,string>};
+export type Entry = {command:string;args:string[];env_vars?:'CODEX_INTERNAL_ORIGINATOR_OVERRIDE'[];type?:string;env?:Record<string,string>};
 export interface HostAdapter {
  id:'codex'|'claude';name:string;support:'supported'|'experimental';
  config:string;launchers:string[];launcher:string;
@@ -51,7 +51,7 @@ export async function adapters(home:string,env:NodeJS.ProcessEnv,selection?:stri
  alternateEntry(text){return map(toml(text).mcp_servers)?.['prodero-dev'];},
  removeAlternate:removeCodexDev,
  edit(text,value){
-  const stanza=value?`${MCP_START}\n[mcp_servers.prodero]\ncommand = ${JSON.stringify(value.command)}\nargs = ${JSON.stringify(value.args)}\n${value.env ? `env = { ${Object.entries(value.env).map(([k,v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`).join(", ")} }\n` : ""}${MCP_END}`:undefined;
+  const stanza=value?`${MCP_START}\n[mcp_servers.prodero]\ncommand = ${JSON.stringify(value.command)}\nargs = ${JSON.stringify(value.args)}\n${value.env_vars ? `env_vars = ${JSON.stringify(value.env_vars)}\n` : ""}${value.env ? `env = { ${Object.entries(value.env).map(([k,v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`).join(", ")} }\n` : ""}${MCP_END}`:undefined;
   const next=replaceBlock(text,MCP_START,MCP_END,stanza);toml(next);return next;
  }},
  {id:'claude',name:'Claude Code',support:'experimental',config:env.CLAUDE_CONFIG_DIR?path.join(claude,'.claude.json'):path.join(home,'.claude.json'),launchers:[path.join(claude,'CLAUDE.md')],launcher:path.join(claude,'CLAUDE.md'),

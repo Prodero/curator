@@ -73,6 +73,8 @@ async function act(action: string) {
     }
 }
 app.ontoolresult = result => { try {
+    host.hidden = (result.structuredContent?.presentation as {graphics?: boolean} | undefined)?.graphics === false;
+    if (host.hidden) return;
     accept(parse(result));
     if (data?.plan)
         originalPlan = structuredClone(data.plan);

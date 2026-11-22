@@ -38,7 +38,7 @@ test('runtime contract preserves distinct memory, publication, skill and Git aut
  assert.match(AGENT_INSTRUCTIONS,/prodero_promotion_preview first[\s\S]*exact human-reviewed preview/);
  assert.match(AGENT_INSTRUCTIONS,/prodero_skill_create: active Versioned immediately, without another approval/);
  assert.match(AGENT_INSTRUCTIONS,/Inferred skill_candidate observations stay Local pending review/);
- assert.match(AGENT_INSTRUCTIONS,/Text mode or inability to render the App[\s\S]*complete text preview and explicit chat approval/);
+ assert.match(AGENT_INSTRUCTIONS,/Always show the complete text preview and require explicit approval/);
  assert.match(AGENT_INSTRUCTIONS,/Curator tools do not run Git commit or push; Git actions by the coding agent follow the user's current scope and host approval controls/);
  assert.match(AGENT_INSTRUCTIONS,/Never bypass a rejected action/);assert.doesNotMatch(AGENT_INSTRUCTIONS,/Curator does not commit or push|v0\.1 trust model/);
  assert.match(AGENT_INSTRUCTIONS,/Previews, revisions, approved=true and userInstruction[\s\S]*not authenticated human consent/);

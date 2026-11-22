@@ -55,7 +55,7 @@ class FormDataStub {
 test("Skills pagination only sends valid offsets, stops on the last page and allows retry after proxy failure", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "prodero-skills-pages-"));
   const server = createServer({projectRoot:root});
-  const client = new Client({ name: "skills-pages", version: "1.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } });
+  const client = new Client({ title:'Codex Desktop', name: "skills-pages", version: "1.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st); await client.connect(ct);
   t.after(async () => { await client.close(); await server.close(); await fs.rm(root, { recursive: true, force: true }); });
@@ -121,7 +121,7 @@ test("Skills pagination only sends valid offsets, stops on the last page and all
 test("existing App opens Skills, promotes/dismisses candidates, saves explicit skills and retains failed drafts", async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "prodero-skills-ui-"));
   const server = createServer({projectRoot:root});
-  const client = new Client({ name: "skills-ui", version: "1.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } });
+  const client = new Client({ title:'Codex Desktop', name: "skills-ui", version: "1.0" }, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   await server.connect(st); await client.connect(ct);
   t.after(async () => { await client.close(); await server.close(); await fs.rm(root, { recursive: true, force: true }); });
@@ -213,15 +213,15 @@ test('reconnected stdio MCP App reviews a synthetic cache candidate entirely thr
   for (let i = 0; i < 21; i++) await createProjectSkill(root, { title: `Alphabet ${i}`, description: 'Typography fixture', content: 'Inspect typography.' });
   let client;
   const connect = async () => {
-    client = new Client({ name: 'ui-reconnect-dogfood', version: '1' }, { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } });
+    client = new Client({ title:'Codex Desktop', name: 'ui-reconnect-dogfood', version: '1' }, { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } });
     await client.connect(new StdioClientTransport({ command: process.execPath, args: ['dist/cli.js', '--stdio', '--root', root], cwd: path.resolve('.'), stderr: 'pipe' }));
   };
   await connect();
   t.after(async () => { await client.close(); await fs.rm(root, { recursive: true, force: true }); });
   const call = (name, args = {}) => client.callTool({ name, arguments: { projectRoot: root, ...args } });
   const preview = await call(contracts.PRODERO_TOOLS.skillPreview, { id: candidate.id });
-  assert.equal(preview.structuredContent.approval.appSupportAdvertised, true);
-  assert.match(preview.content[0].text, /Do not ask for approval in chat/);
+  assert.equal(preview.structuredContent.approval.graphics, true);
+  assert.match(preview.content[0].text, /obtain explicit human approval/);
   const tools = (await client.listTools()).tools;
   for (const name of [contracts.PRODERO_TOOLS.skillPreview, contracts.PRODERO_TOOLS.skillReview]) assert.equal(tools.find(t => t.name === name)._meta.ui.resourceUri, contracts.PRODERO_RESOURCE_URI);
   await client.close(); await connect();

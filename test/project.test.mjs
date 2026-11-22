@@ -36,7 +36,7 @@ test("initializes the minimal Git-native Prodero structure and preserves AGENTS.
   const instructions = await readAgentInstructions(root);
   assert.match(instructions, /When the user says `prodero`/);
   assert.match(instructions, /immediately call prodero_config_get/);
-  assert.match(instructions, /If presentation.mode is text, call prodero_text with tool=prodero_open; otherwise call prodero_open/);
+  assert.match(instructions, /If presentation.graphics is true, call prodero_open to include its desktop card/);
   assert.match(instructions, /`open prodero`/);
   assert.match(instructions, /`show prodero`/);
   assert.match(instructions, /prodero_status only for lightweight read-only status/);

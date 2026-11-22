@@ -34,7 +34,7 @@ export async function liveBrowserHarness(){
  const cases=[],screenshots=[],contexts=new Set();
  async function fixture(name,{initialized=true,width=1100}={}){
   const base=await fs.mkdtemp(path.join(os.tmpdir(),'curator-open-browser-')),root=path.join(base,'project'),home=path.join(base,'home');await fs.mkdir(root);await fs.mkdir(home);
-  const client=new Client({name:'codex-mcp-client',version:'browser-acceptance'},{capabilities:apps});
+  const client=new Client({name:'codex-mcp-client',title:'Codex Desktop',version:'browser-acceptance'},{capabilities:apps});
   const transport=new StdioClientTransport({command:entry.command,args:entry.args,cwd:root,env:{PATH:entry.env.PATH,HOME:home,CODEX_HOME:path.join(home,'.codex'),XDG_STATE_HOME:path.join(home,'.local/state'),TMPDIR:os.tmpdir(),PRODERO_RELEASE_SOURCE:'none'},stderr:'pipe'});
   await client.connect(transport);const calls=[],responses=[];
   const raw=async(name,args={})=>{calls.push({name,args});const response=await client.callTool({name,arguments:args});responses.push({name,response});return response;};

@@ -111,7 +111,7 @@ test('ungrouped cards open once and retain manual input before and after the res
 test('MCP coordinates UI cards without exposing a new App; text and support calls do not supersede',async t=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'prodero-cards-'));
   const server=createServer({projectRoot:root});
-  const client=new Client({name:'card-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+  const client=new Client({title:'Codex Desktop', name:'card-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
   const [c,s]=InMemoryTransport.createLinkedPair();await server.connect(s);await client.connect(c);
   t.after(async()=>{await client.close();await server.close();await fs.rm(root,{recursive:true,force:true});});
   for (const uri of ['ui://prodero/status.html', 'ui://prodero/lifecycle.html']) {

@@ -112,7 +112,7 @@ Use **Knowledge** to search, inspect and edit saved items. Explicit Open also of
 
 The [maintenance contract](docs/V0.3.0-MAINTENANCE.md) describes automatic work, conservative retention and the remaining safety boundaries.
 
-Where the host supports MCP Apps, Curator provides a graphical interface. Otherwise, use text mode: **“Show Prodero as text.”** In 0.3.0, chat uses compact native Markdown with a shared `›_ prodero` header for launch, Prepare and Close. The terminal keeps its own renderer. See [text behavior and examples](docs/V0.3.0-CHAT-TEXT.md). You do not need to memorize CLI commands.
+Curator always shows the text UI. ChatGPT Desktop and Codex Desktop also show graphical cards by default. In either desktop app, ask **“Turn off graphical cards”** or **“Turn on graphical cards”** to change the setting for this checkout. In 0.3.0, chat uses compact native Markdown with a shared `›_ prodero` header for launch, Prepare and Close. The terminal keeps its own renderer. See [text behavior and examples](docs/V0.3.0-CHAT-TEXT.md). You do not need to memorize CLI commands.
 
 For development builds from a GitHub branch, see the [dev channel setup and update commands](docs/hosts.md#github-dev-channel).
 

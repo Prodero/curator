@@ -19,7 +19,7 @@ const reviewMessages: Record<string,string> = {
   review_changed:'Your review changed in another window. Reload your decisions.',
   review_too_large:'Review is too large. Reduce the review scope first.',
   recovery_required:'Finish the pending transaction before starting a new review.',
-  review_unavailable:'This connection does not advertise MCP Apps support. Knowledge review is preview-only.',
+  review_unavailable:'Graphical review requires enabled cards in ChatGPT Desktop or Codex Desktop. Knowledge review is preview-only.',
 };
 /** Wrap the public request registration API, including SDK validation before tool handlers. */
 export function installDiagnosticBoundary(server: McpServer): void {

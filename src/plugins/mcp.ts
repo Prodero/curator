@@ -1,3 +1,4 @@
+import { projectSettings } from "../core/settings.js";
 import { assertCompatibleProject } from "../core/storage.js";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -28,7 +29,7 @@ function pluginSampling(server: McpServer): PluginContext["llm"] {
             return JSON.parse(response.content.text);
         } };
 }
-export function registerPluginTools(server: McpServer, registry: PluginRegistry, workspaceRoot: (explicit?: string) => Promise<string | undefined>) {
+export function registerPluginTools(server: McpServer, registry: PluginRegistry, workspaceRoot: (explicit?: string) => Promise<string>, desktop: (meta?:Record<string,unknown>) => boolean) {
     const projectRoot = z.string().optional();
     const result = (value: unknown) => {
         const data=value as {result?:{summary?:{required?:number;relevant?:number;scoped?:number;unresolved?:number;categories?:Record<string,number>};notice?:string;plan?:{planId:string}}};
@@ -55,11 +56,16 @@ export function registerPluginTools(server: McpServer, registry: PluginRegistry,
         const uri = pluginResourceUri(plugin.id, plugin.version);
         registerAppResource(server, uri, uri, { mimeType: RESOURCE_MIME_TYPE }, async () => ({ contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: registry.resource(plugin.id)! }] }));
         registerAppTool(server, pluginToolName(plugin.id), {
-            title: plugin.name, description: `${plugin.description} Opens the plugin MCP App. Actions: ${plugin.actions.map(a => `${a.id}: ${a.description}`).join("; ")}. Apply requires the exact reviewed plan and workflow approval for skill activation. Approval arguments do not authenticate human consent. Import changes Git-shareable files; review the diff before commit/push.`,
+            title: plugin.name, description: `${plugin.description} Returns a text result and can add a desktop card. With graphics off use prodero_plugin_action for the same action. Actions: ${plugin.actions.map(a => `${a.id}: ${a.description}`).join("; ")}. Apply requires the exact reviewed plan and workflow approval for skill activation. Approval arguments do not authenticate human consent. Import changes Git-shareable files; review the diff before commit/push.`,
             inputSchema: { projectRoot, action: z.string().default(plugin.ui.action), input: z.unknown().optional() },
             annotations: { readOnlyHint: plugin.actions.find(action => action.id === plugin.ui!.action)?.readOnly ?? false, destructiveHint: false, openWorldHint: false },
             _meta: { ui: { resourceUri: uri } },
-        }, async (args) => dispatch(plugin.id, args.action, args.input ?? {}, args.projectRoot));
+        }, async (args,extra) => {
+            const root = await workspaceRoot(args.projectRoot);
+            const {presentation} = await projectSettings(root,desktop(extra._meta));
+            const response = await dispatch(plugin.id,args.action,args.input ?? {},root);
+            return {...response, structuredContent:{...response.structuredContent,presentation:{graphics:presentation.graphics}}};
+        });
         for (const action of plugin.actions) {
             registerAppTool(server, pluginActionToolName(plugin.id, action.id), {
                 title: `${plugin.name}: ${action.title}`,

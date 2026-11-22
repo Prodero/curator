@@ -10,7 +10,7 @@ import {rememberProjectKnowledge} from '../dist/core/project.js';
 import {listKnowledge} from '../dist/core/memory.js';
 import {knowledgeUi} from './helpers/knowledge-ui.mjs';
 async function fixture(t,{initialized=true}={}){
- const root=await fs.mkdtemp(path.join(os.tmpdir(),'curator-navigation-regression-')),server=createServer({projectRoot:root}),client=new Client({name:'navigation-regression',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}),[a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();await fs.rm(root,{recursive:true,force:true});});
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'curator-navigation-regression-')),server=createServer({projectRoot:root}),client=new Client({title:'Codex Desktop',name:'navigation-regression',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}),[a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();await fs.rm(root,{recursive:true,force:true});});
  const calls=[],raw=async(name,args={})=>{calls.push({name,args});return client.callTool({name,arguments:args});},call=async(name,args={})=>{const r=await raw(name,args);assert.notEqual(r.isError,true,JSON.stringify(r));return r;};if(initialized)await call('prodero_initialize');return {root,raw,call,calls};
 }
 async function action(ui,selector){const button=ui.host.querySelector(selector);assert.ok(button,selector);button.listeners.click({currentTarget:button});await ui.settle();}

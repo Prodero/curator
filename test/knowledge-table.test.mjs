@@ -20,11 +20,11 @@ test('list defaults to title catalogue while expanded inspection keeps bodies an
  assert.match(text,/Ask for a record by title/);assert.match(text,/Showing 1–1 of 1/);assert.doesNotMatch(text,/Detailed preserved body/);assert.match(renderText(vm,false,true),/Detailed preserved body/);
  const detail=buildViewModel({action:'knowledge',result:{...result,detail:{...result.matches[0],revision:'abc',content:'Full knowledge statement'}}});
  assert.equal(detail.knowledgeTable,undefined);assert.match(renderText(detail),/Full knowledge statement/);assert.match(renderText(detail),/Revision: abc/);assert.match(renderText(detail),/Edits preserve/);assert.ok(renderText(detail).indexOf('Full knowledge statement')<renderText(detail).indexOf('Explicit approval required'));
- assert.match(PRESENTATION_REPLY,/Claude Code.*prodero_text/);
+ assert.match(PRESENTATION_REPLY,/Always relay the text UI/);
 });
 test('MCP text and UI fallback supply tables with exact page-local row bindings; pagination retains filters',async t=>{
  const f=await createMemoryBundleFixture();t.after(f.cleanup);
- const server=createServer({projectRoot:f.root}),client=new Client({name:'ascii-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
+ const server=createServer({projectRoot:f.root}),client=new Client({title:'Codex Desktop', name:'ascii-test',version:'1'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}});
  const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();});
  const args={projectRoot:f.root,limit:2,layer:'local'};
  const call=(tool,arguments_)=>client.callTool({name:T.text,arguments:{tool,arguments:arguments_}});

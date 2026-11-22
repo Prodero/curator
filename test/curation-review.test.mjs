@@ -21,7 +21,7 @@ async function choose(root,r,choice='suggested',units=r.snapshot.units.filter(u=
 const request=r=>({...identity(r),...curationApplyBinding(r,selectedCurationProposals(r)),selectedIds:selectedCurationProposals(r)});
 async function ready(root){return choose(root,await createCurationReview(root));}
 const knowledgeBytes=async root=>JSON.stringify(await listKnowledge(root));
-async function mcp(t,root,apps=true){const server=createServer({projectRoot:root}),client=new Client({name:'review-app-test',version:'1'},{capabilities:apps?{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}:{}});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();});return client;}
+async function mcp(t,root,apps=true){const server=createServer({projectRoot:root}),client=new Client({title:apps?'Codex Desktop':undefined, name:'review-app-test',version:'1'},{capabilities:apps?{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}:{}});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);t.after(async()=>{await client.close();await server.close();});return client;}
 test('snapshot preserves exact plan and decisions across reload without mutating knowledge',async t=>{
  const root=await fixture(t),before=await knowledgeBytes(root),r=await createCurationReview(root);
  assert.equal(r.snapshot.planHash,r.snapshot.plan.planId);assert.equal(r.snapshot.plan.engine.length>0,true);assert.deepEqual(r.state.decisions,{});

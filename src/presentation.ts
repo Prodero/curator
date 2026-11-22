@@ -11,12 +11,12 @@ import {publicDiagnostic} from './core/diagnostics.js';
 export {memorySyncOperation,syncClientFailure,syncClientNotice,type SyncClientEvidence} from './memory-sync-operation.js';
 export { memoryOpenPresentation, MEMORY_COPY } from './memory-presentation.js';
 export {UPDATE_INSTRUCTIONS} from './update-instructions.js';
-export const PRESENTATION_LAUNCHER = "When the user says `prodero` (ignoring surrounding whitespace and case), `open prodero`, or `show prodero`, immediately call prodero_config_get for the current workspace. If presentation.mode is text, call prodero_text with tool=prodero_open; otherwise call prodero_open. Pass the same projectRoot to config_get and the selected operation (inside arguments for prodero_text). Do not ask what the user wants to do with Prodero.";
+export const PRESENTATION_LAUNCHER = "When the user says `prodero` (ignoring surrounding whitespace and case), `open prodero`, or `show prodero`, immediately call prodero_config_get for the current workspace. If presentation.graphics is true, call prodero_open to include its desktop card. Otherwise call prodero_text with tool=prodero_open. Always relay the text UI. Pass the same projectRoot to config_get and the selected operation (inside arguments for prodero_text). Do not ask what the user wants to do with Prodero.";
 
-export const PRESENTATION_ROUTING = PRESENTATION_REPLY + ' ' + LIFECYCLE_PRESENTATION_REPLY + ' Read effective settings with prodero_config_get for the current project before choosing each presentation route. Explicit text mode uses prodero_text with the exact covered tool and original arguments, including lifecycle/review actions; the gateway has no App attachment. Do not call an App-attached original with presentation=text. A one-off text request does not change preferences; explicit preference changes use prodero_config_set, never memory or sticky conversation state. Auto uses advertised MCP Apps capability, never inferred devices. For UI calls reuse one opaque presentationGroup per conversation across tools; never a project path/shared connection ID or another conversation’s group. Preserve each operation’s existing review/approval requirements.';
+export const PRESENTATION_ROUTING = PRESENTATION_REPLY + ' ' + LIFECYCLE_PRESENTATION_REPLY + ' Read effective settings with prodero_config_get for the current project before choosing each presentation route. When presentation.graphics is false or the user requests text alone, use prodero_text with the exact covered tool and original arguments, including lifecycle/review actions; the gateway has no App attachment. A one-off text request does not change preferences; explicit preference changes use prodero_config_set, never memory or sticky conversation state. Always show the text UI. Graphical cards can accompany it only in ChatGPT Desktop and Codex Desktop. For UI calls reuse one opaque presentationGroup per conversation across tools; never a project path/shared connection ID or another conversation’s group. Preserve each operation’s existing review/approval requirements.';
 
 /** Portable presentation data. This module is also bundled into the App: no I/O or host detection. */
-export type PresentationMode = "auto" | "ui" | "text";
+
 export interface PresentationAction { label: string; tool: string; arguments: Record<string, unknown>; approval?: boolean; input?: { field: string; prompt: string } }
 export interface ViewItem { title: string; body: string; notes: string[] }
 export interface ProderoViewModel {
@@ -102,7 +102,7 @@ function buildDetailedViewModel(payload: Data): ProderoViewModel {
     vm.title='Prodero · Project Settings';
     const settings=payload.projectSettings;
     vm.sections=settings.settings.map((s:Data)=>({title:s.label,items:[{title:s.displayValue,body:s.description,notes:[`Source: ${s.source}`]}]}));
-    vm.notices.push('Display mode and theme are saved on this checkout. Context budget is shared project configuration.');
+    vm.notices.push('Appearance preferences are saved on this checkout. Context budget is shared project configuration.');
     for(const d of settings.diagnostics??[])vm.notices.push(`${d.code}: ${d.cause} ${d.recovery}`);
     if(!settings.initialized)vm.notices.push('Project is not initialized. Defaults are shown; initialize Prodero before saving settings.');
   } else if(payload.action==='update-instructions'){

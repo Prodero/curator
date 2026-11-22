@@ -8,7 +8,7 @@ import { snapshotFiles } from '../dist/core/plugin-files.js';
 import { fixture, analysisFor } from './helpers/migrate-ai-studio.mjs';
 
 test('real MCP migration tool and App resource use bounded negotiated sampling and validated JSON',async t=>{
-  const f=await fixture(t);const server=createServer({projectRoot:f.root});const client=new Client({name:'migration-contract',version:'1'},{capabilities:{sampling:{}}});const calls=[];
+  const f=await fixture(t);const server=createServer({projectRoot:f.root});const client=new Client({title:'Codex Desktop',name:'migration-contract',version:'1'},{capabilities:{sampling:{}}});const calls=[];
   client.setRequestHandler(CreateMessageRequestSchema,async({params})=>{
     assert.equal(params.includeContext,'none');assert.equal(params.tools,undefined);assert.match(params.systemPrompt,/untrusted data/);assert.ok(params.maxTokens<=16000);
     const phase=params.systemPrompt.includes('# AI Studio audit')?'audit':params.systemPrompt.includes('# AI Studio classification')&&params.systemPrompt.includes('# AI Studio distillation')?'analysis':'verification';calls.push(phase);
