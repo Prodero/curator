@@ -25,6 +25,9 @@ export interface UpdateDependencies {
 export interface UpdateOptions {targetVersion?:string;yes?:boolean;devBranch?:string;commit?:string;stableChannel?:boolean}
 export interface NpmUpdateResult {ok:boolean;status:'updated'|'current'|'cancelled'|'failed';installedVersion:string|null;targetVersion:string;prefix:string;restartRequired:boolean;message:string;exitCode:number}
 interface Layout {root:string;prefix:string;node:string;npm:string;version:string;identity:string;build?:DevBuild}
+function updateLabel(version:string,build?:DevBuild):string {
+ return build ? `${version} (dev: ${build.branch} @ ${build.commit.slice(0,7)})` : `${version} (stable)`;
+}
 interface Target {proderoDevBuild?:DevBuild;name:string;version:string;bin:{prodero:string};engines:{node:string};dist:{tarball:string;integrity:string};scripts?:Record<string,string>}
 // The registry normalizes away ./; allow only these equivalent exact paths.
 const supportedBin=(value:unknown):boolean=>!!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===1&&Object.hasOwn(value,'prodero')&&['bin/prodero','./bin/prodero'].includes((value as Record<string,string>).prodero);
@@ -168,7 +171,8 @@ export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependenc
     if (comparison(target.version,current.version)<0) fail('NPM_UPDATE_VERSION','Downgrades are not supported. No package was changed.');
     write('GitHub dev branch '+build.branch+' at '+build.commit);
   }
-  write(`Update ${NAME}: ${current.version} → ${target.version}\nDestination: ${current.prefix}\nInstall scripts are disabled. Standard npm production dependencies will be resolved from the public registry.\nFinish work and close Codex and Claude before continuing. This command does not detect or close running applications.`);
+  const transition=current.build||build ? `${updateLabel(current.version,current.build)} → ${updateLabel(target.version,build)}` : `${current.version} → ${target.version}`;
+  write(`Update ${NAME}: ${transition}\nDestination: ${current.prefix}\nInstall scripts are disabled. Standard npm production dependencies will be resolved from the public registry.\nFinish work and close Codex and Claude before continuing. This command does not detect or close running applications.`);
   if(options.yes)write('--yes confirms that you have finished work and closed Codex and Claude.');
   if(!options.yes&&!await deps.confirm?.('Have you finished work and closed Codex and Claude? Continue with this update? [y/N] '))return {ok:false,status:'cancelled',installedVersion:current.version,targetVersion:target.version,prefix:current.prefix,restartRequired:false,message:'Update cancelled. No package was changed.',exitCode:1};
   if((await layout(deps,temp)).identity!==current.identity)fail('NPM_UPDATE_CHANGED','The installation or toolchain changed during confirmation. Run the update again to review it.');

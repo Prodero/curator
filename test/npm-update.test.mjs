@@ -90,6 +90,8 @@ test('GitHub branch can replace a stable package of the same version and persist
  const updated=await f.api.runNpmUpdate({devBranch:devBuild.branch,commit,yes:true},f.deps);
  assert.equal(updated.status,'updated');
  assert.match(updated.message,/work\/test-channel/);
+ assert.equal(f.messages.find(m=>m.startsWith('Update ')).split('\n')[0],
+  'Update @prodero/curator: 0.1.0 (stable) → 0.1.0 (dev: work/test-channel @ abababa)');
  assert.equal((await f.api.runNpmUpdate({},f.deps)).status,'current');
  assert.equal(installs(f).length,1);
 });
@@ -108,11 +110,28 @@ test('a pin mismatch, expired build, mismatched embedded identity or declined co
  assert.equal((await f.api.runNpmUpdate(opts,f.deps)).status,'cancelled');assert.equal(installs(f).length,0);
 });
 
+test('dev preview distinguishes two commits of the same package version before confirmation',async t=>{
+ const next={...devBuild,commit:'cd'.repeat(20),runNumber:devBuild.runNumber+1};
+ const f=await fixture(t,{version:'0.1.0',proderoDevBuild:next});
+ await fs.writeFile(path.join(f.root,'package.json'),JSON.stringify({...f.installed,proderoDevBuild:devBuild}));
+ f.deps.request=devRequests(next);
+ f.deps.downloadDev=async()=>tar(f.entries);
+ f.deps.confirm=async()=>{
+  assert.equal(f.messages.find(m=>m.startsWith('Update ')).split('\n')[0],
+   'Update @prodero/curator: 0.1.0 (dev: work/test-channel @ abababa) → 0.1.0 (dev: work/test-channel @ cdcdcdc)');
+  return false;
+ };
+ assert.equal((await f.api.runNpmUpdate({},f.deps)).status,'cancelled');
+ assert.equal(installs(f).length,0);
+});
+
 test('explicit stable switch replaces the same version of a dev build',async t=>{
  const f=await fixture(t,{version:'0.1.0'});
  await fs.writeFile(path.join(f.root,'package.json'),JSON.stringify({...f.installed,proderoDevBuild:devBuild}));
  assert.equal((await f.api.runNpmUpdate({stableChannel:true},f.deps)).status,'updated');
  assert.equal(JSON.parse(await fs.readFile(path.join(f.root,'package.json'))).proderoDevBuild,undefined);
+ assert.equal(f.messages.find(m=>m.startsWith('Update ')).split('\n')[0],
+  'Update @prodero/curator: 0.1.0 (dev: work/test-channel @ abababa) → 0.1.0 (stable)');
 });
 
 test('passive GitHub check reports exact commits and ignores older runs',async()=>{
