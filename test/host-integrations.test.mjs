@@ -172,3 +172,49 @@ for (const host of ['codex', 'claude']) test(host + ' validates saved Node alias
  assert.equal(row(await f.run('status'), host).state, 'outdated', 'a missing pinned Node must not be ignored');
  assert.deepEqual(await tree(f.home), broken);
 });
+
+test('managed refresh only operates on an existing registration owned by the updated prefix',async t=>{
+ const f=await fixture(t);
+ assert.equal((await f.run('install','codex')).ok,true);
+ const external=path.join(f.home,'.claude.json');
+ await fs.writeFile(external,'{"mcpServers":{"prodero":{"command":"custom","args":[]}}}\n');
+ const before=await tree(f.home);
+ const claude=await machineIntegrations('install','claude',{...f.options,refreshManagedOnly:'apply'});
+ assert.equal(row(claude,'claude').state,'not-managed');
+ assert.deepEqual(await tree(f.home),before);
+ const otherEntryPoint=path.join(f.home,'other-package/dist/cli.js');
+ await packageFixture(path.join(f.home,'other-package'));
+ const withOther=await tree(f.home);
+ const codex=await machineIntegrations('install','codex',{...f.options,entryPoint:otherEntryPoint,refreshManagedOnly:'apply'});
+ assert.equal(row(codex,'codex').state,'other-installation');
+ assert.deepEqual(await tree(f.home),withOther);
+ await fs.writeFile(path.join(f.home,'.codex/AGENTS.md'),'User removed the managed launcher.\n');
+ const removed=await tree(f.home);
+ assert.equal(row(await machineIntegrations('install','codex',{...f.options,refreshManagedOnly:'apply'}),'codex').state,'conflicted');
+ assert.deepEqual(await tree(f.home),removed);
+});
+
+test('owned refresh preserves the selected development checkout and updates both saved launch contracts',async t=>{
+ const f=await fixture(t);
+ assert.equal((await f.run('install','codex')).ok,true);
+ const config=path.join(f.home,'.codex/config.toml'),receiptPath=path.join(f.home,'.local/state/prodero/host-integrations/codex/receipt.json');
+ const old=JSON.parse(await fs.readFile(receiptPath,'utf8'));
+ const packageEntry={...old.entry};delete packageEntry.env_vars;
+ const devRoot=path.join(f.home,'my-checkout');
+ const devEntry={...packageEntry,args:['mcp','--dev','--checkout',devRoot]};
+ const oldBlock=old.mcpBlock.replace(/^env_vars = .*\n/m,'').replace('args = ["mcp"]','args = '+JSON.stringify(devEntry.args));
+ const before=old.installedConfig.replace(old.mcpBlock,oldBlock);
+ await fs.writeFile(config,before);
+ await fs.writeFile(receiptPath,JSON.stringify({...old,format:2,entry:devEntry,mcpBlock:oldBlock,installedConfig:before,runtime:{mode:'dev',packageEntry,devRoot,devEntry}}));
+ const refreshed=await machineIntegrations('install','codex',{...f.options,refreshManagedOnly:'apply'});
+ assert.equal(refreshed.ok,true);
+ assert.equal(row(refreshed,'codex').refreshed,true);
+ const next=JSON.parse(await fs.readFile(receiptPath,'utf8'));
+ assert.equal(next.runtime.mode,'dev');
+ assert.equal(next.runtime.devRoot,devRoot);
+ assert.deepEqual(next.entry.args,devEntry.args);
+ assert.deepEqual(next.runtime.devEntry.env_vars,['CODEX_INTERNAL_ORIGINATOR_OVERRIDE']);
+ assert.deepEqual(next.runtime.packageEntry.args,['mcp']);
+ assert.deepEqual(next.runtime.packageEntry.env_vars,['CODEX_INTERNAL_ORIGINATOR_OVERRIDE']);
+ assert.equal(await fs.stat(devRoot).catch(()=>null),null,'must not touch or build this checkout');
+});

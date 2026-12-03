@@ -2,7 +2,7 @@ import { PRESENTATION_LAUNCHER } from "../presentation.js";
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {parse as parseToml} from 'smol-toml';
-import {parseTree,modify,applyEdits,type Node as JsonNode} from 'jsonc-parser';
+import {parseTree,findNodeAtLocation,modify,applyEdits,type Node as JsonNode} from 'jsonc-parser';
 import {fail} from './files.js';
 export type Entry = {command:string;args:string[];env_vars?:'CODEX_INTERNAL_ORIGINATOR_OVERRIDE'[];type?:string;env?:Record<string,string>};
 export interface HostAdapter {
@@ -62,6 +62,21 @@ export async function adapters(home:string,env:NodeJS.ProcessEnv,selection?:stri
  edit(text,value){const next=applyEdits(text,modify(text,['mcpServers','prodero'],value,{formattingOptions:{insertSpaces:true,tabSize:2,eol:'\n'}}));strictJson(next);return next;}
  }];
  return selection&&selection!=='all'?result.filter(host=>host.id===selection):result;
+}
+/** Refresh the existing Claude entry without reformatting neighboring properties. */
+export function replaceManagedClaudeEntry(text:string,value:Entry,savedText:string):string {
+ strictJson(text);
+ const tree=parseTree(text)!;
+ const current=findNodeAtLocation(tree,['mcpServers','prodero']);
+ const saved=findNodeAtLocation(parseTree(savedText)!,['mcpServers','prodero']);
+ if(!current||current.type!=='object'||!saved||saved.type!=='object'
+   ||text.slice(current.offset,current.offset+current.length)!==savedText.slice(saved.offset,saved.offset+saved.length))
+   fail('HOST_CONFLICT','The managed Claude entry is missing or was changed manually. No host settings changed.');
+ const indent=/^[ \t]*/.exec(text.slice(text.lastIndexOf('\n',current.offset-1)+1,current.offset))?.[0]??'';
+ const body=JSON.stringify(value,null,2).replace(/\n/g,'\n'+indent);
+ const result=text.slice(0,current.offset)+body+text.slice(current.offset+current.length);
+ strictJson(result);
+ return result;
 }
 export async function executable(name:string,env:NodeJS.ProcessEnv):Promise<boolean>{
  for(const dir of (env.PATH??'').split(path.delimiter).filter(d=>path.isAbsolute(d))){try{const p=path.join(dir,name);await fs.access(p,fs.constants.X_OK);if((await fs.stat(p)).isFile())return true;}catch{}}

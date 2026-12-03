@@ -7,7 +7,8 @@ const help=`Usage: prodero update [exact-version] [--yes]
 Finish work and close Codex and Claude before updating. The terminal waits for
 npm and verifies the installed CLI; reopen your applications and reconnect afterward.
 Only an ordinary same-user global npm installation with Node 22.14–22.x/npm 10.9.x
-is supported. Install scripts are disabled; project and host settings are untouched.
+is supported. Install scripts are disabled. Owned host integrations for this installation are
+refreshed when supported; project settings and runtime selections are preserved.
 
 Without a target, check the channel of this installation. --dev selects a GitHub
 branch and its latest successful push build (requires gh login and unzip).

@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {z} from 'zod';
 import {PRODERO_VERSION} from '../core/constants.js';
-import {adapters,executable,block,replaceBlock,LAUNCHER,GLOBAL_START,GLOBAL_END,MCP_START,MCP_END,type HostAdapter,type Entry} from './adapters.js';
+import {adapters,executable,block,replaceBlock,LAUNCHER,GLOBAL_START,GLOBAL_END,MCP_START,MCP_END,replaceManagedClaudeEntry,type HostAdapter,type Entry} from './adapters.js';
 import {IntegrationError,fail,read,transact,type Change} from './files.js';
 
 const legacyReceiptSchema=z.object({format:z.literal(1),host:z.enum(['codex','claude']),config:z.string(),launcherPath:z.string(),entry:z.object({command:z.string(),args:z.array(z.string()),env_vars:z.array(z.literal('CODEX_INTERNAL_ORIGINATOR_OVERRIDE')).optional(),type:z.string().optional(),env:z.record(z.string(), z.string()).optional()}).strict(),launcher:z.string(),mcpBlock:z.string().nullable(),originalConfig:z.string().nullable(),originalLauncher:z.string().nullable(),installedConfig:z.string(),installedLauncher:z.string()}).strict();
@@ -15,8 +15,8 @@ export const receiptSchema=z.union([
  legacyReceiptSchema.extend({format:z.literal(2),runtime:z.object({mode:z.enum(['package','dev']),packageEntry:runtimeEntrySchema,devRoot:z.string().nullable(),devEntry:runtimeEntrySchema.nullable()}).strict()}).strict(),
 ]);
 export type Receipt=z.infer<typeof receiptSchema>;
-export interface MachineOptions {home?:string;env?:NodeJS.ProcessEnv;entryPoint?:string}
-export interface HostStatus {id:string;name:string;support:string;detected:boolean;mcpConfigured:boolean|null;launcherInstalled:boolean|null;state:string;message:string;runtimeMode?:'package'|'dev'}
+export interface MachineOptions {home?:string;env?:NodeJS.ProcessEnv;entryPoint?:string;refreshManagedOnly?:"plan"|"apply"}
+export interface HostStatus {id:string;name:string;support:string;detected:boolean;mcpConfigured:boolean|null;launcherInstalled:boolean|null;state:string;message:string;runtimeMode?:'package'|'dev';refreshed?:true}
 const stable=(v:unknown):string=>JSON.stringify(v,(_k,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):value);
 // The stored PATH belongs to the installed host, not to the shell running status.
 // Keep the exact ownership comparison below; only ambient PATH differences are
@@ -83,22 +83,46 @@ export async function inspect(host:HostAdapter,options:ReturnType<typeof environ
 }
 export async function machineIntegrations(action:'status'|'install'|'uninstall',selection:string|undefined,options:MachineOptions={}){
  if(selection&&!['all','codex','claude','cursor'].includes(selection))fail('HOST_UNKNOWN','Unknown host. Choose codex or claude, or use --all.');
- const ctx=environment(options);
+ const ctx=environment(options),refresh=action==='install'?options.refreshManagedOnly:undefined;
  if(action==='install'&&!options.entryPoint&&await fs.stat(path.resolve(path.dirname(ctx.entryPoint),'../src/cli.ts')).catch(()=>null))fail('HOST_UNPACKAGED_RUNTIME','Install @prodero/curator from npm or a release tarball before configuring hosts. Development checkout launchers are not registered.');
  const hosts=await adapters(ctx.home,ctx.env,selection);const results:HostStatus[]=[];
  for(const host of hosts){if(selection&&selection!=='all'&&selection!==host.id)continue;
   let base:HostStatus={id:host.id,name:host.name,support:host.support,detected:await host.detect(),mcpConfigured:false,launcherInstalled:false,state:'not-configured',message:''};
   try{
+   if(refresh){
+    // An update can only refresh a registration already owned by this exact package.
+    const saved=await read(ctx.home,path.join(ctx.state,host.id,'receipt.json'));
+    if(saved===null){results.push({...base,state:'not-managed',message:'No owned registration; left unchanged.'});continue;}
+    const parsed=receiptSchema.safeParse(JSON.parse(saved));
+    if(!parsed.success)fail('HOST_UNSUPPORTED_CONFIG','Invalid integration receipt. No host settings changed.');
+    const owned=parsed.data.format===2?parsed.data.runtime.packageEntry:parsed.data.entry;
+    const wanted=expectedEntry(host,ctx.entryPoint,ctx.env).command;
+    if(await fs.realpath(owned.command).catch(()=>null)!==await fs.realpath(wanted))
+      {results.push({...base,state:'other-installation',message:'Registration belongs to another installation; left unchanged.'});continue;}
+   }
    const view=await inspect(host,ctx,action==='uninstall');base=view.base;
+   if(refresh){
+    if(!view.receipt||!base.mcpConfigured||!base.launcherInstalled)fail('HOST_CONFLICT','An owned entry or launcher block is missing. Existing settings were preserved.');
+    if(base.state==='installed'||refresh==='plan'){results.push(base);continue;}
+   }
    if(action==='status'||(action==='install'&&(base.state==='externally-configured'||base.state==='external-incomplete'||(!base.detected&&!view.receipt)))){results.push(base);continue;}
-   const {receipt,receiptPath,saved,dir,config,text,launcher,launcherPath,desired}=view;
+   const {receipt,receiptPath,saved,dir,config,text,launcher,launcherPath}=view;
+   let {desired}=view;
+   if(refresh && receipt){
+    // Keep saved launcher paths and environment values. Only the new integration
+    // contract (e.g. the allowlisted Codex Desktop marker) is refreshed.
+    const packagePath=receipt.format===2?receipt.runtime.packageEntry.env?.PATH:receipt.entry.env?.PATH;
+    const first=path.dirname(await fs.realpath(process.execPath));
+    const PATH=[...new Set([first,...(packagePath??'').split(path.delimiter).filter(p=>path.isAbsolute(p)),'/usr/bin','/bin'])].join(path.delimiter);
+    desired={...desired,env:{...receipt.entry.env,PATH}};
+   }
    if(action==='uninstall'&&!receipt){results.push({...base,message:'No managed integration to remove. Existing project knowledge remains intact.'});continue;}
    let nextConfig:string|null,nextLauncher:string|null,nextReceipt:string|null;
    if(action==='install'){
     // All parsing and ownership checks happen before the first write.
     await verifyPublicEntry(desired);
-    nextConfig=host.edit(text,desired);nextLauncher=replaceBlock(launcher??'',GLOBAL_START,GLOBAL_END,LAUNCHER);
-    const next:Receipt={...(receipt?.format===2?{format:2 as const,runtime:{...receipt.runtime,packageEntry:expectedEntry(host,ctx.entryPoint,ctx.env),...(receipt.runtime.mode==='dev'?{devEntry:desired}:{})}}:{format:1 as const}),host:host.id,config:host.config,launcherPath,entry:desired,launcher:LAUNCHER,mcpBlock:host.id==='codex'?block(nextConfig,MCP_START,MCP_END)!.text:null,originalConfig:receipt?receipt.originalConfig:config,originalLauncher:receipt?receipt.originalLauncher:launcher,installedConfig:nextConfig,installedLauncher:nextLauncher};
+    nextConfig=refresh&&host.id==='claude'?replaceManagedClaudeEntry(text,desired,receipt!.installedConfig):host.edit(text,desired);nextLauncher=replaceBlock(launcher??'',GLOBAL_START,GLOBAL_END,LAUNCHER);
+    const next:Receipt={...(receipt?.format===2?{format:2 as const,runtime:{...receipt.runtime,packageEntry:refresh?{...expectedEntry(host,ctx.entryPoint,ctx.env),env:desired.env}:expectedEntry(host,ctx.entryPoint,ctx.env),...(receipt.runtime.mode==='dev'?{devEntry:desired}:{})}}:{format:1 as const}),host:host.id,config:host.config,launcherPath,entry:desired,launcher:LAUNCHER,mcpBlock:host.id==='codex'?block(nextConfig,MCP_START,MCP_END)!.text:null,originalConfig:receipt?receipt.originalConfig:config,originalLauncher:receipt?receipt.originalLauncher:launcher,installedConfig:nextConfig,installedLauncher:nextLauncher};
     // An unchanged installation must not rewrite JSON formatting or the ownership receipt.
     if(base.state==='installed'){results.push(base);continue;}
     nextReceipt=JSON.stringify(next,null,2)+'\n';
@@ -109,7 +133,7 @@ export async function machineIntegrations(action:'status'|'install'|'uninstall',
    }
    const changes:Change[]=[{path:host.config,before:config,after:nextConfig},{path:launcherPath,before:launcher,after:nextLauncher},{path:receiptPath,before:saved,after:nextReceipt}];
    await transact(ctx.home,dir,changes);
-   results.push({...base,mcpConfigured:action==='install',launcherInstalled:action==='install',state:action==='install'?'installed':'not-configured',message:action==='install'?'Managed MCP and minimal launcher installed. Restart the host; open a repository and type prodero.':'Managed MCP and launcher removed. Existing project knowledge and project instructions remain intact.'});
+   results.push({...base,...(refresh?{refreshed:true as const}:{}),mcpConfigured:action==='install',launcherInstalled:action==='install',state:action==='install'?'installed':'not-configured',message:action==='install'?'Managed MCP and minimal launcher installed. Restart the host; open a repository and type prodero.':'Managed MCP and launcher removed. Existing project knowledge and project instructions remain intact.'});
   }catch(e){results.push(errorStatus(base,e));}
  }
  if(!selection||selection==='all'||selection==='cursor')results.push({id:'cursor',name:'Cursor',support:'unimplemented',detected:await executable('cursor',ctx.env)||Boolean(await fs.lstat(path.join(ctx.home,'.cursor')).catch(()=>null)),mcpConfigured:false,launcherInstalled:false,state:'unsupported',message:'Detection only; Cursor configuration is not modified.'});

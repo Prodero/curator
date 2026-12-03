@@ -163,3 +163,104 @@ test('GitHub download verifies the ZIP digest and reads only the named package',
  await assert.rejects(downloadDevPackage({...artifact,digest:'sha256:'+'0'.repeat(64)},destination),/SHA-256/);
  assert.equal((await downloadDevPackage(artifact,destination)).toString(),'exact package bytes');
 });
+
+async function fixtureWithManagedTarget(t){
+ const f=await fixture(t),home=path.join(f.base,'isolated-user');
+ const {packageFixture}=await import('./helpers/public-runtime.mjs');
+ const {machineIntegrations}=await import('../dist/hosts/manager.js');
+ await fs.mkdir(path.join(home,'.codex'),{recursive:true});
+ await fs.writeFile(path.join(home,'.codex/config.toml'),'# Keep this Codex setting exactly.\nmodel = "fixture"\n');
+ await fs.writeFile(path.join(home,'.codex/AGENTS.md'),'Before managed block.\n');
+ await fs.writeFile(path.join(home,'.claude.json'),'{ "privateOther": true, "mcpServers": { "other": { "custom" : 8 } }, "after": 123 }\n');
+ const env={HOME:home,PATH:'/usr/bin:/bin',NODE_OPTIONS:'--synthetic-must-not-inherit'};
+ const hostOpts={home,env,entryPoint:path.join(f.root,'dist/cli.js')};
+ await fs.mkdir(path.join(f.root,'dist/hosts'),{recursive:true});
+ await fs.writeFile(path.join(f.root,'dist/cli.js'),'// old installed CLI');
+ await fs.writeFile(path.join(f.root,'dist/hosts/runtime.js'),'// old runtime');
+ assert.equal((await machineIntegrations('install','all',hostOpts)).ok,true);
+ const codex=path.join(home,'.codex/config.toml'),launcher=path.join(home,'.codex/AGENTS.md'),claude=path.join(home,'.claude.json');
+ const receipt=host=>path.join(home,'.local/state/prodero/host-integrations',host,'receipt.json');
+ const oldCodex=JSON.parse(await fs.readFile(receipt('codex'),'utf8'));
+ delete oldCodex.entry.env_vars;
+ const previous=oldCodex.mcpBlock;
+ oldCodex.mcpBlock=previous.replace(/^env_vars = .*\n/m,'');
+ oldCodex.installedConfig=oldCodex.installedConfig.replace(previous,oldCodex.mcpBlock);
+ await fs.writeFile(codex,oldCodex.installedConfig+'\n[extra]\nkeep = true\n');
+ await fs.writeFile(receipt('codex'),JSON.stringify(oldCodex));
+ const oldClaude=JSON.parse(await fs.readFile(receipt('claude'),'utf8'));
+ const oldLaunch=oldClaude.launcher.replace('immediately call','invoke');
+ oldClaude.installedLauncher=oldClaude.installedLauncher.replace(oldClaude.launcher,oldLaunch);
+ oldClaude.launcher=oldLaunch;
+ await fs.writeFile(oldClaude.launcherPath,oldClaude.installedLauncher);
+ await fs.writeFile(receipt('claude'),JSON.stringify(oldClaude));
+
+ const helper='dist/hosts/update-managed.js';
+ f.artifact=tar([...f.entries,['package/'+helper,await fs.readFile(new URL('../dist/hosts/update-managed.js',import.meta.url))]]);
+ const baseRun=f.deps.run;
+ f.deps.hostEnvironment=env;
+ f.deps.run=async(node,args,opts)=>{
+  if(args[0]===path.join(f.root,helper)){
+   f.calls.push({nodePath:node,args,options:opts});
+   assert.equal(opts.env.NODE_OPTIONS,undefined);
+   assert.equal(opts.env.HOME,home);
+   return f.api.runNpmCommand(process.execPath,args,opts);
+  }
+  const result=await baseRun(node,args,opts);
+  if(args[1]==='install'&&result.code===0){
+   await packageFixture(f.root,{full:true});
+   await fs.writeFile(path.join(f.root,'package.json'),JSON.stringify(f.packageTarget));
+  }
+  return result;
+ };
+ return {...f,home,codex,claude,launcher,receipt,helper:path.join(f.root,helper),expectedCodex:oldCodex.installedConfig+'\n[extra]\nkeep = true\n',hostOpts,packageFixture};
+}
+
+test('updater refreshes old owned registrations through the verified package and Codex gets card routes',async t=>{
+ const f=await fixtureWithManagedTarget(t);
+ await fs.appendFile(f.launcher,'\nCustom user instructions stay.\n');
+ const claudeBefore=await fs.readFile(f.claude,'utf8');
+ const result=await f.api.runNpmUpdate({targetVersion:'0.2.0'},f.deps);
+ assert.equal(result.status,'updated');
+ assert.match(result.message,/Updated managed integration: Codex, Claude Code/);
+ assert.equal(await fs.readFile(f.codex,'utf8'),f.expectedCodex.replace('args = ["mcp"]\n','args = ["mcp"]\nenv_vars = ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE"]\n'));
+ assert.equal(await fs.readFile(f.claude,'utf8'),claudeBefore);
+ assert.match(await fs.readFile(f.launcher,'utf8'),/Custom user instructions stay/);
+ assert.match(await fs.readFile(path.join(f.home,'.claude/CLAUDE.md'),'utf8'),/immediately call/);
+ assert.equal((await fs.stat(path.join(f.home,'.local/state/prodero/host-integrations/codex'))).isDirectory(),true);
+ const backups=(await fs.readdir(path.dirname(f.receipt('codex')))).filter(x=>x.startsWith('backup-'));
+ assert.equal(backups.length,2);
+ for(const name of backups)assert.equal((await fs.stat(path.join(path.dirname(f.receipt('codex')),name))).mode&0o777,0o600);
+
+ const {Client}=await import('@modelcontextprotocol/sdk/client/index.js');
+ const {StdioClientTransport}=await import('@modelcontextprotocol/sdk/client/stdio.js');
+ const root=path.join(f.base,'isolated-project');
+ await fs.mkdir(root);
+ const client=new Client({name:'codex-mcp-client',version:'1'});
+ const marker=JSON.parse((await fs.readFile(f.codex,'utf8')).match(/^env_vars = (.*)$/m)[1])[0];
+ const launch=new StdioClientTransport({command:process.execPath,args:[path.join(f.root,'bin/prodero'),'mcp','--root',root],
+  env:{HOME:f.home,PATH:'/usr/bin:/bin',[marker]:'Codex Desktop'},stderr:'pipe'});
+ try {
+  await client.connect(launch);
+  const open=(await client.listTools()).tools.find(x=>x.name==='prodero_open');
+  assert.equal(open._meta?.ui?.resourceUri,'ui://prodero/status.html');
+ }finally{await client.close();}
+});
+
+test('same-package retry refreshes only after confirmation and preserves a manually changed host',async t=>{
+ const f=await fixtureWithManagedTarget(t);
+ await f.packageFixture(f.root,{full:true});
+ await fs.writeFile(path.join(f.root,'package.json'),JSON.stringify(f.packageTarget));
+ const changed=f.expectedCodex.replace('args = ["mcp"]','args = ["mcp", "--manual"]');
+ await fs.writeFile(f.codex,changed);
+ const refused=await f.api.runNpmUpdate({}, {...f.deps,confirm:async()=>false});
+ assert.equal(refused.status,'cancelled');
+ assert.equal(f.calls.filter(x=>x.args[0]===f.helper&&x.args[1]==='apply').length,0);
+ const result=await f.api.runNpmUpdate({},f.deps);
+ assert.equal(result.status,'partial');
+ assert.equal(result.installedVersion,'0.2.0');
+ assert.match(result.message,/Updated managed integration: Claude Code/);
+ assert.match(result.message,/Codex integration left unchanged/);
+ assert.doesNotMatch(result.message,/--manual/);
+ assert.equal(await fs.readFile(f.codex,'utf8'),changed);
+ assert.equal(installs(f).length,0);
+});

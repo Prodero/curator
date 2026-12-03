@@ -1,5 +1,6 @@
 /** Terminal-owned npm update. Every controller import is a Node builtin and is
- * loaded before npm may replace this package; no project or host writers. */
+ * loaded before npm may replace this package. Host refresh runs in a separate
+ * process from the verified target; npm gets no access to real host settings. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -12,18 +13,19 @@ import {devBuildFrom, devCommit, downloadDevPackage, latestDevArtifact, sameDevB
 const unzip=promisify(gunzip);
 const NAME='@prodero/curator',REGISTRY='https://registry.npmjs.org/';
 const stable=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const MANAGED_REFRESH='dist/hosts/update-managed.js';
 const MAX_TARBALL=32*1024*1024,MAX_UNPACKED=128*1024*1024;
 export class NpmUpdateError extends Error {constructor(public code:string,message:string,public exitCode=1){super(message);}}
 function fail(code:string,message:string):never{throw new NpmUpdateError(code,message);}
 export interface CommandResult {code:number|null;stdout:string;stderr:string;timedOut?:boolean;exited?:boolean;outputIncomplete?:boolean;signal?:string|null}
 export interface UpdateDependencies {
  packageRoot?:string;entryPath?:string;nodePath?:string;
- downloadDev?:typeof downloadDevPackage;
+ downloadDev?:typeof downloadDevPackage;hostEnvironment?:NodeJS.ProcessEnv;
  request?:typeof fetch;run?:(node:string,args:string[],options:{cwd:string;env:NodeJS.ProcessEnv;timeout:number})=>Promise<CommandResult>;
  confirm?:(question:string)=>Promise<boolean>;write?:(message:string)=>void;interactive?:boolean;
 }
 export interface UpdateOptions {targetVersion?:string;yes?:boolean;devBranch?:string;commit?:string;stableChannel?:boolean}
-export interface NpmUpdateResult {ok:boolean;status:'updated'|'current'|'cancelled'|'failed';installedVersion:string|null;targetVersion:string;prefix:string;restartRequired:boolean;message:string;exitCode:number}
+export interface NpmUpdateResult {ok:boolean;status:'updated'|'current'|'cancelled'|'failed'|'partial';installedVersion:string|null;targetVersion:string;prefix:string;restartRequired:boolean;message:string;exitCode:number}
 interface Layout {root:string;prefix:string;node:string;npm:string;version:string;identity:string;build?:DevBuild}
 function updateLabel(version:string,build?:DevBuild):string {
  return build ? `${version} (dev: ${build.branch} @ ${build.commit.slice(0,7)})` : `${version} (stable)`;
@@ -135,6 +137,53 @@ async function registryPackage(target:Target,request:typeof fetch):Promise<Buffe
   return tarball;
 }
 
+interface HostRefresh {host:'codex'|'claude';state:'updated'|'unchanged'|'pending'|'blocked';reason?:string}
+type RefreshMode='plan'|'apply';
+const refreshProblem = 'Managed host refresh could not be verified. Check the saved host settings before retrying.';
+async function runHostRefresh(current:Layout,temp:string,deps:UpdateDependencies,mode:RefreshMode):Promise<HostRefresh[]|null>{
+ const helper=path.join(current.root,MANAGED_REFRESH);
+ try{
+  await owned(helper);
+  const host=deps.hostEnvironment??process.env;
+  const env:NodeJS.ProcessEnv={HOME:host.HOME??os.homedir(),TMPDIR:path.join(temp,'tmp'),PATH:[path.dirname(current.node),'/usr/bin','/bin'].join(path.delimiter),LANG:'C',NO_COLOR:'1'};
+  for(const key of ['CODEX_HOME','CLAUDE_CONFIG_DIR','XDG_STATE_HOME'])if(host[key]!==undefined)env[key]=host[key];
+  const r=await (deps.run??runNpmCommand)(current.node,[helper,mode],{cwd:temp,env,timeout:30000});
+  if(r.code!==0||r.timedOut||r.outputIncomplete||r.exited===false)return null;
+  const rows=JSON.parse(r.stdout) as HostRefresh[];
+  const reasons=['conflicted','unsupported-configuration','recovery-required'];
+  if(!Array.isArray(rows)||rows.length!==2||rows[0]?.host!=='codex'||rows[1]?.host!=='claude'
+    ||rows.some(r=>!['updated','unchanged','pending','blocked'].includes(r.state)
+      ||(mode==='plan'&&r.state==='updated')||(mode==='apply'&&r.state==='pending')
+      ||(r.state==='blocked'&&!reasons.includes(r.reason??''))))return null;
+  return rows;
+ }catch{return null;}
+}
+function hostRefreshResult(rows:HostRefresh[]|null):{failed:boolean;changed:boolean;text:string}{
+ if(!rows)return {failed:true,changed:false,text:refreshProblem};
+ const names={codex:'Codex',claude:'Claude Code'};
+ const reasons:Record<string,string>={conflicted:'the managed entry or launcher differs from its saved version', 'unsupported-configuration':'the saved configuration is invalid or inaccessible','recovery-required':'a previous configuration update needs recovery'};
+ const updated=rows.filter(row=>row.state==='updated').map(row=>names[row.host]);
+ const blocked=rows.filter(row=>row.state==='blocked');
+ const lines=updated.length?[`Updated managed integration: ${updated.join(', ')}.`]:[];
+ for(const row of blocked)lines.push(`${names[row.host]} integration left unchanged: ${reasons[row.reason!]}. Review before retrying.`);
+ return {failed:blocked.length>0,changed:updated.length>0,text:lines.join(' ')};
+}
+async function refreshCurrent(current:Layout,temp:string,deps:UpdateDependencies,options:UpdateOptions,message:string):Promise<NpmUpdateResult>{
+ const result:NpmUpdateResult={ok:true,status:'current',installedVersion:current.version,targetVersion:current.version,prefix:current.prefix,restartRequired:false,message,exitCode:0};
+ if(!await fs.lstat(path.join(current.root,MANAGED_REFRESH)).catch(e=>{if(e.code==='ENOENT')return null;throw e;}))return result;
+ const plan=await runHostRefresh(current,temp,deps,'plan');
+ const pending=plan?.some(row=>row.state==='pending');
+ if(pending){
+  (deps.write??console.log)(message+' This will refresh only managed Codex or Claude settings for this installation, with backups.');
+  if(!options.yes&&!await deps.confirm?.('Have you finished work and closed Codex and Claude? Refresh the managed integrations? [y/N] '))
+   return {...result,ok:false,status:'cancelled',message:'Integration refresh cancelled. No package or host settings were changed.',exitCode:1};
+  if((await layout(deps,temp)).identity!==current.identity)fail('NPM_UPDATE_CHANGED','The installation changed during confirmation. Run the update again.');
+ }
+ const refresh=hostRefreshResult(pending?await runHostRefresh(current,temp,deps,'apply'):plan);
+ return {...result,ok:!refresh.failed,status:refresh.failed?'partial':'current',exitCode:refresh.failed?1:0,
+   restartRequired:refresh.changed,message:[message,refresh.text,refresh.changed?'Restart Codex or Claude and reconnect MCP.':''].filter(Boolean).join(' ')};
+}
+
 export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependencies={}):Promise<NpmUpdateResult>{
  const selectsStable = options.stableChannel || options.targetVersion !== undefined;
  if (options.devBranch !== undefined && !validDevBranch(options.devBranch)) fail('DEV_UPDATE_ARGUMENT','Invalid GitHub branch name.');
@@ -149,22 +198,27 @@ export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependenc
   const branch=options.devBranch ?? (selectsStable ? undefined : current.build?.branch);
   let tarball:Buffer;
   let build:DevBuild|undefined;
+  let refreshSupported=false;
   if(branch){
     const artifact=await latestDevArtifact(branch,AbortSignal.timeout(15000),request).catch(error=>fail('DEV_UPDATE_SOURCE',error.message));
     if(options.commit && artifact.commit!==options.commit)fail('DEV_UPDATE_CHANGED','The successful build differs from the requested commit. Check the branch again.');
     if(current.build?.branch===branch && artifact.runNumber<current.build.runNumber)fail('DEV_UPDATE_CHANGED','The available build predates this installation.');
-    if(sameDevBuild(current.build,artifact))return {ok:true,status:'current',installedVersion:current.version,targetVersion:current.version,prefix:current.prefix,restartRequired:false,message:'Already installed dev '+branch+' at '+artifact.commit+'.',exitCode:0};
+    if(sameDevBuild(current.build,artifact))return await refreshCurrent(current,temp,deps,options,'Already installed dev '+branch+' at '+artifact.commit+'. No package was changed.');
     tarball=await (deps.downloadDev??downloadDevPackage)(artifact,temp).catch(error=>fail('DEV_UPDATE_DOWNLOAD',error.message));
-    target=manifest((await archiveManifest(tarball)).pkg);
+    const archive=await archiveManifest(tarball);
+    refreshSupported=archive.files.has(MANAGED_REFRESH);
+    target=manifest(archive.pkg);
     build=devBuildFrom(target);
     if(!sameDevBuild(build,artifact)||build?.runNumber!==artifact.runNumber)fail('DEV_UPDATE_IDENTITY','The package does not identify the selected GitHub branch, commit and run.');
   }else{
     if(options.commit)fail('DEV_UPDATE_ARGUMENT','Specify a dev branch or use an installed dev package with --commit.');
     target=await registryTarget(request,options.targetVersion);
-    if(!current.build && target.version===current.version)return {ok:true,status:'current',installedVersion:current.version,targetVersion:target.version,prefix:current.prefix,restartRequired:false,message:'This exact npm version is already installed. No package was changed.',exitCode:0};
+    if(!current.build && target.version===current.version)return await refreshCurrent(current,temp,deps,options,'This exact npm version is already installed. No package was changed.');
     if(comparison(target.version,current.version)<0)fail('NPM_UPDATE_VERSION','Downgrades are not supported. No package was changed.');
     tarball=await registryPackage(target,request);
-    const archived=manifest((await archiveManifest(tarball)).pkg,target.version);
+    const archive=await archiveManifest(tarball);
+    refreshSupported=archive.files.has(MANAGED_REFRESH);
+    const archived=manifest(archive.pkg,target.version);
     if(archived.engines.node!==target.engines.node||devBuildFrom(archived))fail('NPM_UPDATE_TARGET','The archive differs from the selected stable release.');
   }
   if (build) {
@@ -172,7 +226,7 @@ export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependenc
     write('GitHub dev branch '+build.branch+' at '+build.commit);
   }
   const transition=current.build||build ? `${updateLabel(current.version,current.build)} → ${updateLabel(target.version,build)}` : `${current.version} → ${target.version}`;
-  write(`Update ${NAME}: ${transition}\nDestination: ${current.prefix}\nInstall scripts are disabled. Standard npm production dependencies will be resolved from the public registry.\nFinish work and close Codex and Claude before continuing. This command does not detect or close running applications.`);
+  write(`Update ${NAME}: ${transition}\nDestination: ${current.prefix}\nInstall scripts are disabled. Standard npm production dependencies will be resolved from the public registry.\nAfter verification, supported packages refresh only owned host integrations for this installation, with backups.\nFinish work and close Codex and Claude before continuing. This command does not detect or close running applications.`);
   if(options.yes)write('--yes confirms that you have finished work and closed Codex and Claude.');
   if(!options.yes&&!await deps.confirm?.('Have you finished work and closed Codex and Claude? Continue with this update? [y/N] '))return {ok:false,status:'cancelled',installedVersion:current.version,targetVersion:target.version,prefix:current.prefix,restartRequired:false,message:'Update cancelled. No package was changed.',exitCode:1};
   if((await layout(deps,temp)).identity!==current.identity)fail('NPM_UPDATE_CHANGED','The installation or toolchain changed during confirmation. Run the update again to review it.');
@@ -188,7 +242,10 @@ export async function runNpmUpdate(options:UpdateOptions={},deps:UpdateDependenc
   await fs.access(path.join(current.prefix,'bin/prodero'),fs.constants.X_OK);
   const version=await run(current.node,[path.join(current.root,'bin/prodero'),'--version'],{...execOptions,timeout:15000}),help=await run(current.node,[path.join(current.root,'bin/prodero'),'--help'],{...execOptions,timeout:15000});
   if(version.outputIncomplete||help.outputIncomplete||version.exited===false||help.exited===false||version.timedOut||help.timedOut||version.code!==0||version.stdout.trim()!==target.version||help.code!==0||!help.stdout.includes('Usage: prodero'))fail('NPM_UPDATE_VERIFY','The installed target failed its CLI smoke checks. Keep applications closed and repair the npm installation.');
-  return {ok:true,status:'updated',installedVersion:target.version,targetVersion:target.version,prefix:current.prefix,restartRequired:true,message:`Installed ${NAME}@${target.version}${build?' (dev '+build.branch+' at '+build.commit+')':''} and verified its public CLI. Reopen Codex or Claude and reconnect MCP to load the new runtime. Project data and saved host/dev selections were not changed by this updater.`,exitCode:0};
+  const refresh=refreshSupported?hostRefreshResult(await runHostRefresh(current,temp,deps,'apply')):{failed:false,text:''};
+  const installedMessage=`Installed ${NAME}@${target.version}${build?' (dev '+build.branch+' at '+build.commit+')':''} and verified its public CLI.`;
+  return {ok:!refresh.failed,status:refresh.failed?'partial':'updated',installedVersion:target.version,targetVersion:target.version,prefix:current.prefix,restartRequired:true,
+   message:[installedMessage,refresh.text,'Reopen Codex or Claude and reconnect MCP to load the new runtime. Project data and host runtime selections were preserved.'].filter(Boolean).join(' '),exitCode:refresh.failed?1:0};
  }catch(error){if(error instanceof NpmUpdateError)throw error;throw new NpmUpdateError(started?'NPM_UPDATE_VERIFY':'NPM_UPDATE_FAILED',started?'The update outcome could not be verified. Keep applications closed and inspect/repair the npm installation before retrying.':'The npm installation or target could not be verified. No install started.');}
  finally{await fs.rm(temp,{recursive:true,force:true}).catch(()=>{});}
 }
