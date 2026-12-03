@@ -104,6 +104,16 @@ Prodero CLI
 
 Agents begin with the compact index, apply required global knowledge, and load only task-relevant knowledge and skills. They do not recursively load `.prodero/`.
 
+Prepare supports optional `visibleContext` delta delivery. The agent supplies the latest task
+and exact `{kind, id, revision}` references only for bodies still present in its conversation context.
+An empty list requests every selected body plus references; an omitted list retains the full
+legacy response. Selection, token allocation, and Required readiness run unchanged before delivery.
+The response skips matching bodies, returns exact references in `delta.reused`, and invalidates
+previous revisions that were replaced or not selected for this task. Not selected does not mean
+deleted or expired. The reported context budget covers the full selection; delta token estimates
+count only newly delivered bodies and are not provider usage. No delivery history is inferred
+from a session ID or stored in project memory.
+
 ## Memory lifecycle
 
 ```text

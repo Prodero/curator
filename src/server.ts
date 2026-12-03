@@ -1,3 +1,4 @@
+import { visibleContextSchema } from "./core/context-delta.js";
 import { modelContext, modelPrepare } from "./core/context-delivery.js";
 import { AGENT_INSTRUCTIONS_PATH } from "./core/templates.js";
 import { MCP_INITIALIZATION_INSTRUCTIONS } from "./core/agent-instructions.js";
@@ -289,7 +290,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
   registerAppTool(server,PRODERO_TOOLS.migrate,{
     title:"Update project knowledge",
     description:"Inspect the Core migration plan or apply the exact reviewed update after explicit user approval. Recover restores the pre-update backup. A returned resume request preserves the original Open/Prepare arguments; invoke it immediately after a successful update. Review-required migrations cannot be bypassed.",
-    inputSchema:{projectRoot:projectRootSchema,action:z.enum(["status","apply","recover"]).default("status"),approved:z.boolean().default(false),planId:z.string().optional(),resume:z.object({tool:z.enum(["prodero_open","prodero_prepare"]),arguments:z.object({projectRoot:z.string(),task:z.string().optional(),taskContext:taskContextInputSchema.optional(),purpose:z.enum(["explain","work","review","debug"]).optional(),agent:z.string().optional(),sessionId:z.string().optional(),scope:z.string().optional()})}).optional()},
+    inputSchema:{projectRoot:projectRootSchema,action:z.enum(["status","apply","recover"]).default("status"),approved:z.boolean().default(false),planId:z.string().optional(),resume:z.object({tool:z.enum(["prodero_open","prodero_prepare"]),arguments:z.object({projectRoot:z.string(),task:z.string().optional(),taskContext:taskContextInputSchema.optional(),purpose:z.enum(["explain","work","review","debug"]).optional(),agent:z.string().optional(),sessionId:z.string().optional(),visibleContext:visibleContextSchema.optional(),scope:z.string().optional()})}).optional()},
     annotations:{readOnlyHint:false,destructiveHint:true,openWorldHint:false},
     _meta:{ui:{resourceUri:PRODERO_RESOURCE_URI}},
   },async({projectRoot,action,approved,planId,resume})=>{
@@ -370,14 +371,14 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.prepare,
     {
       title: "Prepare Prodero Session",
-      description: "Prepare substantial agent work: recover pending session observations, open a unique session memory file, and return compact task context. For lifecycle text delivery use prodero_text with tool=prodero_prepare and show its compact confirmation before continuing; healthy Prepare needs no additional approval or Continue step.",
-      inputSchema: { projectRoot: projectRootSchema, task: z.string().optional(), taskContext:taskContextInputSchema.optional(), purpose: z.enum(["explain", "work", "review", "debug"]).optional(), agent: z.string().optional(), sessionId: z.string().optional() },
+      description: "Prepare substantial agent work: recover pending session observations, open a unique session memory file, and return compact task context. Optional visibleContext returns a delta for the latest user request. Omit it for a full response. For lifecycle text delivery use prodero_text with tool=prodero_prepare and show its compact confirmation before continuing; healthy Prepare needs no additional approval or Continue step.",
+      inputSchema: { projectRoot: projectRootSchema, task: z.string().optional(), taskContext:taskContextInputSchema.optional(), purpose: z.enum(["explain", "work", "review", "debug"]).optional(), agent: z.string().optional(), sessionId: z.string().optional(), visibleContext: visibleContextSchema.optional() },
       _meta: { ui: { resourceUri: PRODERO_LIFECYCLE_RESOURCE_URI } },
     },
-    async ({ projectRoot, task, taskContext, purpose, agent, sessionId }) => {
+    async ({ projectRoot, task, taskContext, purpose, agent, sessionId, visibleContext }) => {
       const root=await workspaceRoot(projectRoot);
       const migration=await planProjectMigration(root);
-      if(migration.state!=="current")return text({action:"migration",root,plan:migration,resume:{tool:PRODERO_TOOLS.prepare,arguments:{projectRoot:root,task,taskContext,purpose,agent,sessionId}}});
+      if(migration.state!=="current")return text({action:"migration",root,plan:migration,resume:{tool:PRODERO_TOOLS.prepare,arguments:{projectRoot:root,task,taskContext,purpose,agent,sessionId,...(visibleContext === undefined ? {} : {visibleContext})}}});
       let omitted: import('./core/types.js').OmittedContextCandidate[] = [];
       const result = await prepareProject(await workspaceRoot( projectRoot), { task, taskContext, purpose, agent, sessionId, provider: mcpSamplingProvider(server), onRequiredOmitted: items=>{omitted=items;} });
       const reviewId=randomUUID();
@@ -389,7 +390,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
       const allowed = reconciliationSessions.get(result.project.root)??new Set<string>();
       if(!result.context.policyReadiness?.blocking&&result.memoryTelemetry==='recorded')allowed.add(result.session.id);else allowed.delete(result.session.id);
       reconciliationSessions.set(result.project.root,allowed);
-      return text({ ok: true, action: "prepare", result: modelPrepare(result) }, result.context.policyReadiness?.state==="required-incomplete" ? "Required context is incomplete. Inspect omitted policies and retry with appropriate task scope or capacity before continuing; this is not optional context optimization." : result.context.policyReadiness?.state==="context-needed" ? "Enrich taskContext with the work paths, subsystems or task kinds and retry Prepare for this session. No policy approval is needed." : result.context.policyReadiness?.blocking ? "Resolve the applicable required-policy conflict before continuing this task. Retry Prepare after resolution." : `Prodero prepared ${result.context.relevant.length} relevant knowledge item(s) and ${result.context.skills.length} skill(s) for this task.`);
+      return text({ ok: true, action: "prepare", result: modelPrepare(result, visibleContext) }, result.context.policyReadiness?.state==="required-incomplete" ? "Required context is incomplete. Inspect omitted policies and retry with appropriate task scope or capacity before continuing; this is not optional context optimization." : result.context.policyReadiness?.state==="context-needed" ? "Enrich taskContext with the work paths, subsystems or task kinds and retry Prepare for this session. No policy approval is needed." : result.context.policyReadiness?.blocking ? "Resolve the applicable required-policy conflict before continuing this task. Retry Prepare after resolution." : `Prodero prepared ${result.context.relevant.length} relevant knowledge item(s) and ${result.context.skills.length} skill(s) for this task.`);
     },
   );
 

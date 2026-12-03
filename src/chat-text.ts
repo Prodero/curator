@@ -58,11 +58,13 @@ export function renderChatText(vm: ProderoViewModel, diagnostics = false, expand
     }
   } else if (action === 'prepare' || action === 'context') {
     if (action === 'prepare') parts.push(brandHeader(scene?.project));
-    heading(v?.blocking ? v.state : action === 'context' ? 'View Context' : v?.attention.length ? 'Context prepared' : 'Context Ready');
+    const delta=v?.contextDelta;
+    heading(v?.blocking ? v.state : action === 'context' ? 'View Context' : v?.attention.length ? 'Context prepared' : delta?.state === 'unchanged' ? 'Context unchanged' : 'Context Ready');
     const loaded=v?.contextLoaded;
     if(loaded&&[loaded.instructions,loaded.knowledge,loaded.skills].every(count)) {
-      text(`Loaded ${plural(loaded.instructions,'project instruction')} · ${plural(loaded.knowledge,'knowledge record')} · ${plural(loaded.skills,'skill')}.`);
+      text(`${delta ? 'Delivered' : 'Loaded'} ${plural(loaded.instructions,'project instruction')} · ${plural(loaded.knowledge,'knowledge record')} · ${plural(loaded.skills,'skill')}.`);
     } else text('Loaded context counts unavailable.');
+    if (delta) text(`Reused: ${delta.reused} · Previous references no longer in use: ${delta.invalidated}.`);
     if (v?.blocking || v?.attention.length) attention();
     else text(action === 'context' ? 'Read-only context view.' : 'Continuing the task.');
     if (v?.prompt) text(v.prompt);

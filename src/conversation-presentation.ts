@@ -21,6 +21,7 @@ export interface ConversationView {
   detailSource?: "context";
   suggestions?: PresentationAction[];
   closeReceipt?: { label: string; detail: string };
+  contextDelta?: { state: "unchanged" | "changed"; reused: number; invalidated: number };
   contextLoaded?: { instructions: number; knowledge: number; skills: number };
 }
 const n = (value: number, one: string, many = `${one}s`) => `${value} ${value === 1 ? one : many}`;
@@ -108,6 +109,7 @@ export function conversationView(payload: Data, vm: ProderoViewModel): Conversat
   } else if(payload.action==='prepare' || payload.action==='context') {
     const c=payload.action==='context'?r:r.context,m=c.metrics,readiness=c.policyReadiness;
     v.title='Prodero · Context Ready';
+    if(c.delta) v.contextDelta={state:c.delta.state,reused:c.delta.reused.length,invalidated:c.delta.invalidated.length};
     v.contextLoaded={instructions:c.required.length,knowledge:c.relevant.length,skills:c.skills.length};
     const omitted=m.requiredGlobalExcludedItems ?? c.selection?.omittedRequired?.length ?? 0;
     v.blocking=Boolean(readiness?.blocking || omitted);

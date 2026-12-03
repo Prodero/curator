@@ -1,3 +1,4 @@
+import type { ContextDelta } from "../core/context-delta.js";
 import {applicabilityLabel} from "../core/applicability-label.js";
 import { buildViewModel, MEMORY_COPY, UPDATE_INSTRUCTIONS, sessionCloseReceipt } from "../presentation.js";
 import type {sessionLearningEntries} from "../core/session-review.js";
@@ -188,7 +189,7 @@ function renderContextGroup(title: string, items: any[], renderItem: (item: any)
   return `<section class="context-group"><h2>${escapeHtml(title)} <span>${items.length}</span></h2>${items.length ? items.map(renderItem).join("") : `<p class="context-muted">None supplied.</p>`}</section>`;
 }
 
-function renderContextInspector(context: ContextResult) {
+function renderContextInspector(context: ContextResult & { delta?: ContextDelta }) {
   const snapshot = preparedContextSnapshot(context);
   if (!snapshot) return `<p class="context-muted">The prepared context for this session is unavailable.</p>`;
 
@@ -198,7 +199,7 @@ function renderContextInspector(context: ContextResult) {
   const task = snapshot.snapshot.task;
   return `<section class="context-inspector" aria-label="Prepared context">
     ${task ? `<section class="prepared-task"><h2>Task</h2><p>${escapeHtml(task)}</p></section>` : ""}
-    ${groups || '<p class="prepared-empty">No project context was supplied for this task.</p>'}
+    ${groups || (context.delta ? '<p class="prepared-empty">No new context bodies were delivered.</p>' : '<p class="prepared-empty">No project context was supplied for this task.</p>')}
   </section>`;
 }
 
@@ -220,9 +221,10 @@ function bindDetailsButton(name: "context" | "entries" = "context") {
 }
 
 function renderContextReady(payload: any) {
-  const context: ContextResult = payload.result.context;
+  const context: ContextResult & { delta?: ContextDelta } = payload.result.context;
+  const delta = context.delta;
   host.innerHTML = `<main class="shell prepared-shell">
-    <header class="prepared-header"><div><h1>Context Ready</h1><p>${tokenLabel(context.metrics.contextTokens)} est. tokens</p></div>${detailsButton()}</header>
+    <header class="prepared-header"><div><h1>${delta?.state === "unchanged" ? "Context unchanged" : "Context Ready"}</h1><p>${delta ? `${tokenLabel(delta.deliveredEstimatedTokens)} est. tokens delivered · ${delta.reused.length} reused · ${delta.invalidated.length} previous references no longer in use` : `${tokenLabel(context.metrics.contextTokens)} est. tokens`}</p></div>${detailsButton()}</header>
     ${renderRequiredBounds(context)}
     ${detailsExpanded ? renderContextInspector(context) : ""}
   </main>`;
