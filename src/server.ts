@@ -1,5 +1,5 @@
 import { visibleContextSchema } from "./core/context-delta.js";
-import { modelContext, modelPrepare } from "./core/context-delivery.js";
+import { modelContext, modelContextForAgent, modelPrepare } from "./core/context-delivery.js";
 import { AGENT_INSTRUCTIONS_PATH } from "./core/templates.js";
 import { MCP_INITIALIZATION_INSTRUCTIONS } from "./core/agent-instructions.js";
 import { SKILL_EXECUTION_ROUTING } from "./skill-instructions.js";
@@ -371,7 +371,7 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
     PRODERO_TOOLS.prepare,
     {
       title: "Prepare Prodero Session",
-      description: "Prepare substantial agent work: recover pending session observations, open a unique session memory file, and return compact task context. Optional visibleContext returns a delta for the latest user request. Omit it for a full response. For lifecycle text delivery use prodero_text with tool=prodero_prepare and show its compact confirmation before continuing; healthy Prepare needs no additional approval or Continue step.",
+      description: "Prepare substantial agent work: recover pending session observations, open a unique session memory file, and return compact task context. Call directly for work, without a preceding Recall. Pass visibleContext references from earlier Prepare or Recall responses for bodies still visible. With no references, the response includes full bodies and their references. For lifecycle text delivery use prodero_text with tool=prodero_prepare and show its compact confirmation before continuing; healthy Prepare needs no additional approval or Continue step.",
       inputSchema: { projectRoot: projectRootSchema, task: z.string().optional(), taskContext:taskContextInputSchema.optional(), purpose: z.enum(["explain", "work", "review", "debug"]).optional(), agent: z.string().optional(), sessionId: z.string().optional(), visibleContext: visibleContextSchema.optional() },
       _meta: { ui: { resourceUri: PRODERO_LIFECYCLE_RESOURCE_URI } },
     },
@@ -494,12 +494,12 @@ export function createServer(options: { projectRoot?: string; localStdio?: Local
 
   server.registerTool(PRODERO_TOOLS.recall, {
     title: "Recall Prodero Project Context",
-    description: "Retrieve required instructions and relevant project knowledge for history, decisions and implementation questions using the same Context Engine as prepare. Read-only: no initialization, migration, sync, session or close. Session history is retrieved through previously synchronized knowledge and its provenance. Call prepare when moving on to actual work.",
-    inputSchema: { projectRoot: projectRootSchema, query: z.string().trim().min(1), purpose: z.enum(["explain", "work", "review", "debug"]).default("explain") },
+    description: "Retrieve required instructions and relevant project knowledge for history, decisions and implementation questions using the same Context Engine as prepare. Read-only: no initialization, migration, sync, session or close. For work, call Prepare directly instead. Pass visibleContext references from earlier Prepare or Recall responses for bodies still visible. With no references, the response includes full bodies and their references.",
+    inputSchema: { projectRoot: projectRootSchema, query: z.string().trim().min(1), purpose: z.enum(["explain", "work", "review", "debug"]).default("explain"), visibleContext: visibleContextSchema.optional() },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
-  }, async ({ projectRoot, query, purpose }) => {
+  }, async ({ projectRoot, query, purpose, visibleContext }) => {
     const result = await recallProject(await workspaceRoot( projectRoot), query, purpose);
-    return text({ ok: true, action: "recall", result: modelContext(result) });
+    return text({ ok: true, action: "recall", result: modelContextForAgent(result, visibleContext) });
   });
 
   registerAppTool(

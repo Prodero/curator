@@ -98,6 +98,8 @@ test('MCP Prepare reselects for each request, delivering only the delta via dire
   const ordinary = data(await direct({ task:'Debug Android CI diagnostics', sessionId }));
   assert.equal(ordinary.context.delta, undefined);
   assert.deepEqual(all(ordinary.context).map(x => x.id), visibleContext.map(x => x.id));
+  assert.deepEqual(ordinary.context.references, visibleContext);
+  assert.equal(ordinary.project.root, initial.project.root);
 
   const reset = data(await text({ task:'Debug Android CI diagnostics', sessionId, visibleContext: [] }));
   assert.deepEqual(revisions(reset.context), visibleContext, 'empty visibility always recovers the full selection');
@@ -118,8 +120,34 @@ test('MCP Prepare reselects for each request, delivering only the delta via dire
   assert.equal(refined.required[0].content, 'Use the latest approved build tooling.');
   assert.deepEqual(refined.delta.invalidated.map(x => x.reason), ['replaced']);
 
+  await call('prodero_session_close', { sessionId });
+  const recalled = data(await call('prodero_recall', { query: 'Billing migrations' }));
+  assert.equal(recalled.projectRoot, initial.project.root);
+  assert.deepEqual(recalled.relevant.map(x => x.id), [billing.id]);
+  assert.deepEqual(recalled.references, revisions(changed).map(item =>
+    item.id === newer.id ? ref(refined.required[0]) : item));
+  const secondRecall = data(await call('prodero_recall', {
+    query: 'Billing migrations', visibleContext: recalled.references,
+  }));
+  assert.deepEqual(all(secondRecall), []);
+  assert.equal(secondRecall.delta.state, 'unchanged');
+  assert.deepEqual(secondRecall.delta.reused.map(ref), recalled.references);
+  const nextWork = data(await direct({ task: 'Debug Android CI diagnostics', visibleContext: recalled.references }));
+  assert.notEqual(nextWork.session.id, sessionId);
+  assert.equal(nextWork.project.root, recalled.projectRoot);
+  assert.deepEqual(nextWork.context.delta.reused.map(x => x.id), [newer.id]);
+  assert.deepEqual(nextWork.context.relevant.map(x => x.id), [android.id]);
+  const backToQuestion = data(await call('prodero_recall', {
+    query: 'Debug Android CI diagnostics', visibleContext: [...nextWork.context.delta.reused.map(ref), ...revisions(nextWork.context)],
+  }));
+  assert.ok(backToQuestion.delta.reused.some(x => x.id === android.id));
+  assert.ok(backToQuestion.delta.reused.some(x => x.id === newer.id));
+  const freshChat = data(await call('prodero_recall', { query: 'Debug Android CI diagnostics' }));
+  assert.ok(freshChat.required.some(x => x.id === newer.id));
+  assert.ok(freshChat.relevant.some(x => x.id === android.id));
+
   await call('prodero_config_set', { key: 'context.max_tokens', value: 1 });
-  const blocked = await text({ task:'Billing migrations', sessionId, visibleContext: revisions(changed) });
+  const blocked = await text({ task:'Billing migrations', sessionId: nextWork.session.id, visibleContext: revisions(changed) });
   assert.equal(data(blocked).context.policyReadiness.blocking, true);
   assert.doesNotMatch(blocked.content[0].text, /Continuing the task/);
 });

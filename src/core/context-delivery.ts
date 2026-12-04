@@ -1,4 +1,4 @@
-import { projectContextDelta, type VisibleContext } from "./context-delta.js";
+import { fullContextWithReferences, projectContextDelta, type VisibleContext } from "./context-delta.js";
 import type { prepareProject } from "./project.js";
 import type { ContextResult, KnowledgeItem } from "./types.js";
 
@@ -40,13 +40,17 @@ export function modelContext(context: ContextResult) {
   };
 }
 
+export function modelContextForAgent(context: ContextResult, visibleContext?: VisibleContext) {
+  const selected = modelContext(context);
+  return visibleContext === undefined ? fullContextWithReferences(selected) : projectContextDelta(selected, visibleContext);
+}
+
 export function modelPrepare(result: Awaited<ReturnType<typeof prepareProject>>, visibleContext?: VisibleContext) {
-  const context = modelContext(result.context);
   const reconciliation = result.maintenance.reconciliation;
   return {
     project: {root:result.project.root, name:result.project.name},
     session: result.session,
-    context: visibleContext === undefined ? context : projectContextDelta(context, visibleContext),
+    context: modelContextForAgent(result.context, visibleContext),
     uiState: result.uiState,
     automaticSync: {sessions:result.automaticSync.sessions, sessionsProcessed:result.automaticSync.sessionsProcessed},
     ...(reconciliation.state === "reasoning-required" ? {

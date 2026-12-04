@@ -10,7 +10,7 @@ export const visibleContextSchema = z.array(z.object({
   entries => new Set(entries.map(entry => `${entry.kind}:${entry.id}`)).size === entries.length,
   "Visible context must contain each kind and ID only once.",
 ).describe(
-  "Opt into delta delivery. Pass [] on the first call or after compaction, or pass only exact references for bodies you can still see in this conversation. Never infer visibility from sessionId.",
+  "Send exact {kind, id, revision} references for bodies still visible in this conversation, from Prepare or Recall. Omit or pass [] if none are known or after compaction. Never infer visibility from sessionId.",
 );
 
 export type VisibleContext = z.infer<typeof visibleContextSchema>;
@@ -30,6 +30,17 @@ export interface ContextDelta {
 type SelectedContext = { projectRoot: string } & Record<Group, RecordBody[]>;
 const key = ({ kind, id }: Pick<ContextReference, "kind" | "id">) => `${kind}:${id}`;
 
+function reference(projectRoot: string, group: Group, item: RecordBody): ContextReference {
+  // Include the entire model-visible record, its policy grouping, and project identity.
+  const revision = sha256(JSON.stringify(["prepare-context-v1", projectRoot, group, item]));
+  return { kind: group === "skills" ? "skill" : "knowledge", id: item.id, revision };
+}
+
+export function fullContextWithReferences<T extends SelectedContext>(context: T) {
+  const groups: Group[] = ["required", "relevant", "skills"];
+  return { ...context, references: groups.flatMap(group => context[group].map(item => reference(context.projectRoot, group, item))) };
+}
+
 /** Delta is a wire projection only. It can never change selection, budget, or policy readiness. */
 export function projectContextDelta<T extends SelectedContext>(context: T, visible: VisibleContext) {
   const reported = new Map(visible.map(ref => [key(ref), ref]));
@@ -41,10 +52,8 @@ export function projectContextDelta<T extends SelectedContext>(context: T, visib
 
   const deliver = <R extends RecordBody>(group: Group, records: R[]): Array<R & ContextReference> =>
     records.flatMap(item => {
-      const kind = group === "skills" ? "skill" : "knowledge";
-      // The fingerprint includes the entire model-visible record, its policy grouping, and project identity.
-      const revision = sha256(JSON.stringify(["prepare-context-v1", context.projectRoot, group, item]));
-      const ref = { kind, id: item.id, revision } as const;
+      const ref = reference(context.projectRoot, group, item);
+      const { revision } = ref;
       const identity = key(ref);
       selected.set(identity, revision);
       const previous = reported.get(identity);
